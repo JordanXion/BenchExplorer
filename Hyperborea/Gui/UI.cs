@@ -18,14 +18,6 @@ public unsafe static class UI
     public static SavedZoneState SavedZoneState = null;
     public static PositionAndRotation? SavedPos = null;
     public static string MountFilter = "";
-    static int a2 = 0;
-    static int a3 = 0;
-    static int a4 = 0;
-    static int a5 = 1;
-    internal static int a6 = 1;
-    static Point3 Position = new(0,0,0);
-    static bool SpawnOverride;
-    static int CFCOverride = 0;
 
     public static void DrawNeo()
     {

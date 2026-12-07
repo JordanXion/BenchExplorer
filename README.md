@@ -15,9 +15,10 @@ Based on Hyperborea.
 ## Usage
 1. Visit an inn room
 2. Open the plugin interface with `/benchexplorer`
-3. Check `Enable Hyperborea`
-4. Choose a zone
-5. Click Load
+3. Input the path to your evercold benchmark folder
+4. Check `Enable BenchExplorer`
+5. Choose a zone
+6. Click Load
 
 ## Download & Install
 

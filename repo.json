@@ -1,11 +1,11 @@
 [
   {
-    "Author": "kawaii (fork)",
+    "Author": "Jxrdxn",
     "Name": "BenchExplorer",
     "InternalName": "BenchExplorer",
     "AssemblyVersion": "1.1.0.0",
-    "Description": "Fork of Hyperborea that loads the FINAL FANTASY XIV Evercold benchmark maps in the game, so you can walk and fly around them. Needs a copy of the benchmark.",
-    "Punchline": "Walk around the benchmark maps.",
+    "Description": "Explore Evercold Benchmark zones in the real game client. A fork of Hyperborea. Requires a copy of the benchmark.",
+    "Punchline": "Explore Evercold Benchmark zones",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/JordanXion/BenchExplorer",
     "DalamudApiLevel": 15,

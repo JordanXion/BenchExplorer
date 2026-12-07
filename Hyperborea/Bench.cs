@@ -5,21 +5,17 @@ using ECommons.GameHelpers;
 using Lumina;
 using Lumina.Excel.Sheets;
 using System.IO;
-using System.IO.Compression;
-using System.Threading;
 
 namespace Hyperborea;
 
 /// <summary>
 /// Loads benchmark maps into the retail client.
-/// Bench files are read from the benchmark's sqpack, unpacked to a cache folder and handed to
-/// the game by <see cref="BenchLoader"/>. Only paths that do not exist in retail are redirected, plus the
-/// donor zone's .lvb, and only while a bench map is loaded. Outside that, nothing is changed.
+/// While a map is loaded, any file the game asks for that retail doesn't have is read from the benchmark's sqpack,
+/// unpacked to a cache folder and handed to the game by <see cref="BenchLoader"/>; the donor zone's .lvb is swapped
+/// for the benchmark map's. Outside that, nothing is changed.
 /// </summary>
 public static unsafe class Bench
 {
-    public static readonly string[] Files = LoadFileList();
-
     /// <summary>The benchmark maps. Rename freely.</summary>
     public static readonly BenchScene[] Scenes =
     [
@@ -29,32 +25,18 @@ public static unsafe class Bench
         new("Field 3 - Hringhorni, Realmship of Fire", "bg/ex6/01_vsl_v7/fld/v7f3/level/v7f3.lvb", new(-772, 161, -277)),
     ];
 
+    /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>
+    const uint PlaceholderEObj = 2000000;
+
     public static bool Active { get; private set; }
     public static string Status = "";
-    static volatile bool busy;
-    public static bool Busy => busy;
-    static string preparedArea;
-    static List<string> prepared = [];
     static GameData benchData;
     static string benchDataPath;
+    static readonly object benchLock = new();
+    static HashSet<int> skipTypes = [];
+    static long clearRedirectsAt;
 
     public static string CacheDir => Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "bench-cache");
-
-    static string[] LoadFileList()
-    {
-        using var s = typeof(Bench).Assembly.GetManifestResourceStream("Hyperborea.benchfiles.txt.gz");
-        if (s == null) return [];
-        using var gz = new GZipStream(s, CompressionMode.Decompress);
-        using var r = new StreamReader(gz);
-        return r.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    }
-
-    /// <summary>bg/ex6/01_vsl_v7/fld/v7f1/level/v7f1.lvb -> bg/ex6/01_vsl_v7/</summary>
-    static string AreaOf(string lvb)
-    {
-        var p = lvb.Split('/');
-        return p.Length > 3 ? $"{p[0]}/{p[1]}/{p[2]}/" : lvb;
-    }
 
     public static string SqpackDir(string benchPath)
     {
@@ -84,67 +66,6 @@ public static unsafe class Bench
         return bg.IsNullOrEmpty() ? null : $"bg/{bg}.lvb";
     }
 
-    public static bool IsPrepared(string lvb) => !busy && preparedArea == AreaOf(lvb) && prepared.Count > 0;
-
-    /// <summary>Unpacks every new bench file needed for the level's area (and all new non-bg files) to the cache. Runs in the background.</summary>
-    public static void Prepare(string lvb)
-    {
-        if (busy) return;
-        busy = true;
-        var area = AreaOf(lvb);
-        Status = "Preparing...";
-        new Thread(() =>
-        {
-            try
-            {
-                var data = GetBenchData();
-                var wanted = Files.Where(x => !x.StartsWith("bg/") || x.StartsWith(area)).ToList();
-                var result = new List<string>();
-                int done = 0, missing = 0, skippedRetail = 0;
-                foreach (var path in wanted)
-                {
-                    done++;
-                    if (done % 250 == 0) Status = $"Unpacking {done}/{wanted.Count}...";
-                    if (Svc.Data.FileExists(path)) { skippedRetail++; continue; }
-                    var dest = Path.Combine(CacheDir, path.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(dest) || new FileInfo(dest).Length == 0)
-                    {
-                        byte[] bytes = null;
-                        try { bytes = data.GetFile(path)?.Data; }
-                        catch (Exception e) { PluginLog.Warning($"[Bench] failed to read {path}: {e.Message}"); }
-                        if (bytes == null) { missing++; continue; }
-                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                        File.WriteAllBytes(dest, bytes);
-                    }
-                    result.Add(path);
-                }
-                prepared = result;
-                preparedArea = area;
-                Status = $"Ready: {result.Count} files ({missing} not found in bench, {skippedRetail} already in retail).";
-                PluginLog.Information($"[Bench] {Status}");
-            }
-            catch (Exception e)
-            {
-                Status = $"Error: {e.Message}";
-                e.Log();
-            }
-            finally
-            {
-                busy = false;
-            }
-        }) { IsBackground = true, Name = "BenchExplorer prepare" }.Start();
-    }
-
-    /// <summary>Load button: prepares the scene's files if needed, then loads it on the next frame after that.</summary>
-    public static void RequestLoad(BenchScene scene)
-    {
-        if (!BenchLoader.Ready) { Status = BenchLoader.Error ?? "File loader not ready."; return; }
-        pending = scene;
-        if (!IsPrepared(scene.Lvb)) Prepare(scene.Lvb);
-    }
-
-    static BenchScene pending;
-
     /// <summary>Called every frame.</summary>
     public static void Update()
     {
@@ -153,44 +74,25 @@ public static unsafe class Bench
             clearRedirectsAt = 0;
             BenchLoader.ClearRedirects();
         }
-        if (pending == null || busy) return;
-        var scene = pending;
-        pending = null;
-        if (IsPrepared(scene.Lvb) && Utils.CanUse()) Load(scene);
     }
 
     /// <summary>Activates the redirect and loads the bench level through the donor territory.</summary>
-    static void Load(BenchScene scene)
+    public static void Load(BenchScene scene)
     {
-        var lvb = scene.Lvb;
+        if (!BenchLoader.Ready) { Status = BenchLoader.Error ?? "File loader not ready."; return; }
         var donorLvb = DonorLvb();
         if (donorLvb == null) { Status = $"Donor territory {C.BenchDonorTerritory} has no level."; return; }
 
         Deactivate();
-        var paths = new Dictionary<string, string>(prepared.Count + 1);
-        var excluded = C.BenchExcludeExtensions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(x => "." + x.TrimStart('.').ToLowerInvariant()).ToHashSet();
-        var skipTypes = C.BenchSkipInstanceTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        skipTypes = C.BenchSkipInstanceTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(x => int.TryParse(x, out var t) ? t : -1).Where(x => x >= 0).ToHashSet();
-        foreach (var p in prepared)
-        {
-            if (excluded.Contains(Path.GetExtension(p))) continue;
-            var disk = Path.Combine(CacheDir, p.Replace('/', Path.DirectorySeparatorChar));
-            var isEventLayout = p.EndsWith("/planevent.lgb") || p.EndsWith("/planlive.lgb");
-            if (isEventLayout && !C.BenchLoadEvents && C.BenchHideEvents) disk = StripLayers(disk);
-            else if (p.EndsWith(".lgb")) disk = PatchLayout(disk, isEventLayout && !C.BenchLoadEvents, skipTypes) ?? (isEventLayout && !C.BenchLoadEvents ? StripLayers(disk) : disk);
-            if (disk != null) paths[p] = disk;
-        }
-        paths[donorLvb] = Path.Combine(CacheDir, lvb.Replace('/', Path.DirectorySeparatorChar));
+        var lvb = Serve(scene.Lvb);
+        if (lvb == null) { Status = $"{scene.Lvb} not found in the benchmark."; return; }
+
         clearRedirectsAt = 0; // a pending clear from an earlier Revert must not wipe this table
-        BenchLoader.OnMiss = ServeUnlisted;
-        BenchLoader.SetRedirects(paths, CacheDir);
+        BenchLoader.OnMiss = Serve;
+        BenchLoader.SetRedirects(new() { [donorLvb] = lvb }, CacheDir);
         Active = true;
-        var levelDir = lvb[..(lvb.IndexOf("/level/") + 1)];
-        // Textures first, then materials: a loose .mdl loads its materials on the file thread and waits for them
-        // (and their textures); anything still queued on that thread then deadlocks. Preloaded files are already done.
-        bool InScope(string p) => p.StartsWith(levelDir) || p.StartsWith("bgcommon/") || p.StartsWith(AreaOf(lvb) + "common/") || p.StartsWith(AreaOf(lvb) + "shared/");
-        BenchLoader.Preload(paths.Keys.Where(p => p.EndsWith(".tex") && InScope(p)).Concat(paths.Keys.Where(p => p.EndsWith(".mtrl") && InScope(p))));
 
         var l = FFXIVClientStructs.FFXIV.Client.LayoutEngine.LayoutWorld.Instance()->ActiveLayout;
         Gui.UI.SavedZoneState ??= new SavedZoneState(l->TerritoryTypeId, Player.Object.Position);
@@ -200,8 +102,39 @@ public static unsafe class Bench
     }
 
     /// <summary>
+    /// A file the game asked for that retail doesn't have: unpack it from the benchmark to the cache and return its disk path
+    /// (layouts are patched first). Returns null if retail has the file or the benchmark doesn't.
+    /// Without this, retail shows "Could not locate data files" and the load hangs.
+    /// </summary>
+    static string Serve(string path)
+    {
+        try
+        {
+            if (Svc.Data.FileExists(path)) return null;
+            var dest = Path.Combine(CacheDir, path.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(dest))
+            {
+                byte[] bytes;
+                lock (benchLock) bytes = GetBenchData().GetFile(path)?.Data;
+                if (bytes == null) return null;
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.WriteAllBytes(dest, bytes);
+            }
+            if (!path.EndsWith(".lgb")) return dest;
+            var isEventLayout = path.EndsWith("/planevent.lgb") || path.EndsWith("/planlive.lgb");
+            if (isEventLayout && C.BenchHideEvents) return StripLayers(dest);
+            return PatchLayout(dest, isEventLayout) ?? (isEventLayout ? StripLayers(dest) : dest);
+        }
+        catch (Exception e)
+        {
+            PluginLog.Warning($"[Bench] could not serve {path}: {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Writes a copy of an .lgb with its layer count set to 0 (an empty but valid layer group).
-    /// Used for the NPC/event layouts: bench NPCs that retail does not know crash StandObjectManager.
+    /// Used for the NPC/event layouts when "Hide NPCs" is on.
     /// </summary>
     static string StripLayers(string lgb)
     {
@@ -209,7 +142,7 @@ public static unsafe class Bench
         {
             var data = File.ReadAllBytes(lgb);
             // LGB1 header (12 bytes), then the LGP1 chunk: magic, size, id, name offset, layers offset, layer count (byte 32)
-            if (data.Length < 36 || data[0] != 'L' || data[1] != 'G' || data[2] != 'B' || data[12] != 'L' || data[13] != 'G' || data[14] != 'P') return null;
+            if (!IsLgb(data)) return null;
             BitConverter.TryWriteBytes(data.AsSpan(32, 4), 0);
             var outPath = Path.ChangeExtension(lgb, ".stripped.lgb");
             File.WriteAllBytes(outPath, data);
@@ -222,18 +155,21 @@ public static unsafe class Bench
         }
     }
 
+    static bool IsLgb(byte[] d) => d.Length >= 36 && d[0] == 'L' && d[1] == 'G' && d[2] == 'B' && d[12] == 'L' && d[13] == 'G' && d[14] == 'P';
+
     /// <summary>
     /// Rewrites a bench layout (.lgb) so retail can load it:
-    /// - removes instances of the types in <paramref name="skipTypes"/> (default: zone exits, which point at blank retail territories);
-    /// - with <paramref name="events"/>: NPCs retail doesn't know become a placeholder NPC, unknown event objects an invisible placeholder.
+    /// - removes instances of the types in "Skip layout types" (default 86, water volumes, which crash retail);
+    /// - with <paramref name="events"/>: NPCs retail doesn't know become a placeholder NPC (bench NPCs crash StandObjectManager),
+    ///   unknown event objects an invisible placeholder.
     /// Returns the patched copy, the original path if nothing changed, or null if the file can't be parsed.
     /// </summary>
-    static string PatchLayout(string lgb, bool events, HashSet<int> skipTypes)
+    static string PatchLayout(string lgb, bool events)
     {
         try
         {
             var d = File.ReadAllBytes(lgb);
-            if (d.Length < 36 || d[0] != 'L' || d[1] != 'G' || d[2] != 'B' || d[12] != 'L' || d[13] != 'G' || d[14] != 'P') return null;
+            if (!IsLgb(d)) return null;
             var npcs = Svc.Data.GetExcelSheet<ENpcBase>();
             var eobjs = Svc.Data.GetExcelSheet<EObj>();
             int I32(int o) => BitConverter.ToInt32(d, o);
@@ -278,7 +214,7 @@ public static unsafe class Bench
             if (npcCount + eobjCount + removed == 0) return lgb;
             var outPath = Path.ChangeExtension(lgb, ".patched.lgb");
             File.WriteAllBytes(outPath, d);
-            PluginLog.Information($"[Bench] {lgb}: {npcCount} NPCs -> placeholder {C.BenchPlaceholderNpc}, {eobjCount} event objects -> invisible, {removed} instances of skipped types removed");
+            PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: {npcCount} NPCs -> placeholder, {eobjCount} event objects -> invisible, {removed} skipped instances removed");
             return outPath;
         }
         catch (Exception e)
@@ -288,47 +224,12 @@ public static unsafe class Bench
         }
     }
 
-    static readonly object benchLock = new();
-
-    /// <summary>
-    /// A file the game asked for that isn't in our list and isn't in retail: take it from the benchmark by that exact path.
-    /// Without this, retail shows "Could not locate data files" and the load hangs.
-    /// </summary>
-    static string ServeUnlisted(string path)
-    {
-        try
-        {
-            if (Svc.Data.FileExists(path)) return null;
-            byte[] bytes;
-            lock (benchLock) bytes = GetBenchData().GetFile(path)?.Data;
-            if (bytes == null) return null;
-            var dest = Path.Combine(CacheDir, path.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(dest))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                File.WriteAllBytes(dest, bytes);
-            }
-            return dest;
-        }
-        catch (Exception e)
-        {
-            PluginLog.Warning($"[Bench] could not serve {path}: {e.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>
-    const uint PlaceholderEObj = 2000000;
-
-    static long clearRedirectsAt;
-
     /// <summary>
     /// Stops serving bench files. With <paramref name="delayed"/> (Revert), the redirect stays up for a few seconds so the
     /// bench map can finish unloading; the original zone never asks for bench paths, so this doesn't affect it.
     /// </summary>
     public static void Deactivate(bool delayed = false)
     {
-        pending = null;
         if (!Active) return;
         Active = false;
         if (delayed)

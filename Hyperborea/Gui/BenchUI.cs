@@ -44,11 +44,11 @@ public static class BenchUI
             ImGui.SameLine();
             UI.CoordBlock("Z:", ref scene.Spawn.Z);
 
-            var canLoad = Utils.CanUse() && !Bench.Busy && !Bench.Active;
+            var canLoad = Utils.CanUse() && !Bench.Active;
             if (!canLoad) ImGui.BeginDisabled();
-            if (ImGui.Button("Load")) Bench.RequestLoad(scene);
+            if (ImGui.Button("Load")) Bench.Load(scene);
             if (!canLoad) ImGui.EndDisabled();
-            ImGuiEx.Tooltip(Bench.Active ? "Revert before loading another map." : "The first load of a map unpacks its files from the benchmark, which takes a while.");
+            ImGuiEx.Tooltip(Bench.Active ? "Revert before loading another map." : "The first load of a map unpacks its files from the benchmark, so it takes longer.");
             ImGui.SameLine();
             if (!P.Enabled) ImGui.BeginDisabled();
             if (ImGuiEx.IconButtonWithText(FontAwesomeIcon.Undo, "Revert")) Utils.Revert();
@@ -72,10 +72,8 @@ public static class BenchUI
             if (ImGui.CollapsingHeader("Debug"))
             {
                 if (ImGui.Checkbox("Log every redirect and disk read", ref C.BenchVerboseLog)) ECommons.Configuration.EzConfig.Save();
-                if (ImGui.Checkbox("Load original NPC/event layouts (crashes)", ref C.BenchLoadEvents)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("By default unknown bench NPCs become a placeholder NPC and unknown event objects become invisible. Applies on next Load.");
                 if (ImGui.Checkbox("Hide NPCs and event objects entirely", ref C.BenchHideEvents)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("Fallback if a map crashes with placeholders. Applies on next Load.");
+                ImGuiEx.Tooltip("By default, NPCs retail doesn't know become a placeholder NPC and unknown event objects become invisible. Applies on next Load.");
                 var npc = (int)C.BenchPlaceholderNpc;
                 ImGui.SetNextItemWidth(120);
                 if (ImGui.InputInt("Placeholder NPC (ENpcBase ID)", ref npc) && npc > 0)
@@ -85,11 +83,7 @@ public static class BenchUI
                 }
                 ImGui.SetNextItemWidth(260);
                 if (ImGui.InputText("Skip layout types", ref C.BenchSkipInstanceTypes, 200)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("Comma-separated layout instance types removed from the maps. 41 = zone exit, 86 = water range, 90 = culling box, 92 = unknown. Applies on next Load.");
-                ImGui.SetNextItemWidth(260);
-                if (ImGui.InputText("Skip extensions", ref C.BenchExcludeExtensions, 200)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("Comma-separated file types to leave out, e.g. shpk,envb,avfx,scd. Applies on next Load.");
-                ImGuiEx.Text(BenchLoader.Stats);
+                ImGuiEx.Tooltip("Comma-separated layout instance types removed from the maps. 86 (water volumes) crashes the game with benchmark data. Applies on next Load.");
             }
             if (!Bench.Status.IsNullOrEmpty())
                 ImGuiEx.TextWrapped(Bench.Active ? EColor.GreenBright : ImGuiColors.DalamudGrey, Bench.Status);

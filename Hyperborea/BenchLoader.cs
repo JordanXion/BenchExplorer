@@ -87,13 +87,11 @@ public static unsafe class BenchLoader
 
     /// <summary>
     /// Called for requests the table doesn't cover while active: returns a disk path if the file is missing from retail but
-    /// present in the benchmark (files whose names we never resolved), or null. Results are cached.
+    /// present in the benchmark, or null.
     /// </summary>
     public static Func<string, string> OnMiss;
     static readonly ConcurrentDictionary<string, bool> missChecked = new();
     static string cachePrefix = "";
-    static int redirectCount, diskReadCount, diskReadFailCount;
-    public static string Stats => $"redirected {redirectCount}, disk reads {diskReadCount}, failed reads {diskReadFailCount}";
 
     public static void Init()
     {
@@ -129,7 +127,7 @@ public static unsafe class BenchLoader
         }
     }
 
-    /// <summary>Starts redirecting. Keys are lowercase game paths, values absolute disk paths.</summary>
+    /// <summary>Starts redirecting. Keys are lowercase game paths, values absolute disk paths; <see cref="OnMiss"/> adds the rest.</summary>
     public static void SetRedirects(Dictionary<string, string> map, string cacheDir)
     {
         var table = new ConcurrentDictionary<string, (nint, uint)>();
@@ -139,75 +137,14 @@ public static unsafe class BenchLoader
         }
         missChecked.Clear();
         cachePrefix = cacheDir.Replace('/', '\\').TrimEnd('\\') + "\\";
-        redirectCount = diskReadCount = diskReadFailCount = 0;
         redirects = table;
         PluginLog.Information($"[Bench] redirect table set: {table.Count} paths, cache {cachePrefix}");
     }
 
-    static readonly List<nint> preloaded = [];
-
-    /// <summary>
-    /// Loads the given files synchronously from the main thread and keeps them referenced.
-    /// Used for materials: a loose .mdl loads its materials synchronously on the file thread, which deadlocks
-    /// when one of them is already queued on that thread. Preloaded materials are already there, so nothing waits.
-    /// </summary>
-    public static void Preload(IEnumerable<string> gamePaths)
-    {
-        var rm = (nint)FFXIVClientStructs.FFXIV.Client.System.Resource.ResourceManager.Instance();
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        inPreload = true;
-        var n = 0;
-        foreach (var path in gamePaths)
-        {
-            var category = CategoryOf(path);
-            var ext = Path.GetExtension(path).TrimStart('.');
-            uint type = 0;
-            foreach (var c in ext) type = (type << 8) | c; // e.g. "mtrl" -> 0x6D74726C
-            var hash = Lumina.Misc.Crc32.Get(path);
-            var bytes = Encoding.UTF8.GetBytes(path + "\0");
-            fixed (byte* p = bytes)
-            {
-                var handle = GetResourceSyncDetour(rm, (nint)(&category), (nint)(&type), &hash, p, 0, 0, 0);
-                if (handle != 0) { preloaded.Add(handle); n++; }
-            }
-        }
-        inPreload = false;
-        PluginLog.Information($"[Bench] preloaded {n} files in {sw.ElapsedMilliseconds} ms");
-    }
-
-    /// <summary>
-    /// ResourceCategory as the game passes it: category in the low bits, sub-index (expansion) in the top byte,
-    /// and the area number in the second byte, e.g. bg/ex6/01_vsl_v7/... -> 0x06010002 (seen in game logs). Penumbra's FindResource splits it the same way.
-    /// </summary>
-    static uint CategoryOf(string path)
-    {
-        var parts = path.Split('/');
-        uint cat = parts[0] switch { "common" => 0, "bgcommon" => 1, "bg" => 2, "cut" => 3, "chara" => 4, "shader" => 5, "ui" => 6, "sound" => 7, "vfx" => 8, "music" => 12, _ => 0 };
-        uint idx = 0;
-        if (parts.Length > 1 && parts[1].StartsWith("ex") && uint.TryParse(parts[1][2..], out var ex)) idx = ex;
-        // bg/ex6/01_vsl_v7/... -> area number in the second byte (game passes 0x06010002 for it)
-        uint area = 0;
-        if (cat == 2 && parts.Length > 2 && parts[2].Length > 2 && parts[2][2] == '_' && uint.TryParse(parts[2][..2], out var a)) area = a;
-        return (idx << 24) | (area << 16) | cat;
-    }
-
-    static readonly ConcurrentDictionary<string, bool> loggedCategories = new();
-
-    static void ReleasePreloaded()
-    {
-        foreach (var h in preloaded)
-        {
-            try { ((FFXIVClientStructs.FFXIV.Client.System.Resource.Handle.ResourceHandle*)h)->DecRef(); }
-            catch (Exception e) { e.Log(); }
-        }
-        preloaded.Clear();
-    }
-
     public static void ClearRedirects()
     {
-        ReleasePreloaded();
         redirects = null;
-        PluginLog.Information($"[Bench] redirects cleared ({Stats})");
+        PluginLog.Information("[Bench] redirects cleared");
     }
 
     static bool MakeEntry(string diskIn, out (nint, uint) entry)
@@ -240,32 +177,15 @@ public static unsafe class BenchLoader
         var key = s.ToLowerInvariant();
         if (!table.TryGetValue(key, out target))
         {
-            // Not in the table: maybe a bench file we never had a name for (e.g. a hash collision with a retail file).
+            // Not in the table yet: ask whether the benchmark has it (and retail doesn't). Each path is checked once per load.
             if (OnMiss == null || key.Length == 0 || key[0] == '|' || key.Contains(':') || !missChecked.TryAdd(key, true)) return false;
             var disk = OnMiss(key);
             if (disk == null || !MakeEntry(disk, out var entry)) return false;
             table[key] = entry;
             target = entry;
-            PluginLog.Information($"[Bench] served unlisted bench file: {key}");
         }
-        var n = Interlocked.Increment(ref redirectCount);
-        if (C.BenchVerboseLog || n <= 30) PluginLog.Information($"[Bench] redirect #{n}: {s}");
+        if (C.BenchVerboseLog) PluginLog.Information($"[Bench] redirect: {s}");
         return true;
-    }
-
-    /// <summary>Logs the category the game used vs. the one <see cref="CategoryOf"/> computes, once per folder/extension.</summary>
-    [ThreadStatic] static bool inPreload;
-
-    static void LogCategory(byte* path, nint category, nint type)
-    {
-        if (inPreload) return;
-        var s = Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(path));
-        var parts = s.Split('/');
-        var key = (parts.Length > 1 ? parts[0] + "/" + parts[1] : parts[0]) + Path.GetExtension(s);
-        if (!loggedCategories.TryAdd(key, true)) return;
-        var actual = *(uint*)category;
-        var computed = CategoryOf(s);
-        PluginLog.Information($"[Bench] category {key}: game 0x{actual:X8}, computed 0x{computed:X8}{(actual == computed ? "" : "  MISMATCH")}, type 0x{*(uint*)type:X8}");
     }
 
     static nint GetResourceSyncDetour(nint rm, nint category, nint type, uint* hash, byte* path, nint unknown, nint debugPtr, uint debugInt)
@@ -274,7 +194,6 @@ public static unsafe class BenchLoader
         {
             if (TryRedirect(path, out var t))
             {
-                LogCategory(path, category, type);
                 *hash = t.Hash;
                 path = (byte*)t.Path;
             }
@@ -289,7 +208,6 @@ public static unsafe class BenchLoader
         {
             if (TryRedirect(path, out var t))
             {
-                LogCategory(path, category, type);
                 *hash = t.Hash;
                 path = (byte*)t.Path;
             }
@@ -318,11 +236,8 @@ public static unsafe class BenchLoader
                     for (var i = 0; i < n; i++) { dst1[i] = name[i]; dst2[i] = name[i]; }
                     dst1[n] = '\0';
                     dst2[n] = '\0';
-                    if (C.BenchVerboseLog) PluginLog.Information($"[Bench] disk read start sync={isSync} thread={Environment.CurrentManagedThreadId}: {name}");
                     var ret = readFile(fileThread, fd, priority, isSync);
-                    var rn = Interlocked.Increment(ref diskReadCount);
-                    if (ret == 0) Interlocked.Increment(ref diskReadFailCount);
-                    if (C.BenchVerboseLog || rn <= 30 || ret == 0) PluginLog.Information($"[Bench] disk read #{rn} ret={ret} sync={isSync}: {name}");
+                    if (C.BenchVerboseLog || ret == 0) PluginLog.Information($"[Bench] disk read ret={ret}: {name}");
                     return ret;
                 }
             }
