@@ -1,4 +1,5 @@
 # BenchExplorer
+Repo: `https://raw.githubusercontent.com/JordanXion/BenchExplorer/main/repo.json`
 
 Explore the four Evercold benchmark zones in the real game client - walk around or noclip.
 Requires your own copy of the benchmark.
