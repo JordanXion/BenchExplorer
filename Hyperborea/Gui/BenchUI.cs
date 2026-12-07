@@ -58,20 +58,19 @@ public static class BenchUI
             ImGui.SameLine();
             if (ImGuiEx.IconButton(FontAwesomeIcon.Cog)) P.SettingsWindow.IsOpen = true;
 
-            var donor = (int)C.BenchDonorTerritory;
-            ImGui.SetNextItemWidth(100);
-            if (ImGui.InputInt("Donor zone", ref donor) && donor > 0)
-            {
-                C.BenchDonorTerritory = (uint)donor;
-                ECommons.Configuration.EzConfig.Save();
-            }
-            ImGui.SameLine();
-            ImGuiEx.Text(ExcelTerritoryHelper.NameExists(C.BenchDonorTerritory) ? ExcelTerritoryHelper.GetName(C.BenchDonorTerritory) : "?");
-            ImGuiEx.Tooltip("The retail zone used as a container: its level file is swapped for the benchmark map while one is loaded. Weather and music come from this zone.");
-
             if (ImGui.CollapsingHeader("Debug"))
             {
                 if (ImGui.Checkbox("Log every redirect and disk read", ref C.BenchVerboseLog)) ECommons.Configuration.EzConfig.Save();
+                var donor = (int)C.BenchDonorTerritory;
+                ImGui.SetNextItemWidth(100);
+                if (ImGui.InputInt("Donor zone", ref donor) && donor > 0)
+                {
+                    C.BenchDonorTerritory = (uint)donor;
+                    ECommons.Configuration.EzConfig.Save();
+                }
+                ImGui.SameLine();
+                ImGuiEx.Text(ExcelTerritoryHelper.NameExists(C.BenchDonorTerritory) ? ExcelTerritoryHelper.GetName(C.BenchDonorTerritory) : "?");
+                ImGuiEx.Tooltip("The retail zone used as a container: its level file is swapped for the benchmark map while one is loaded. Weather and music come from this zone.");
                 if (ImGui.Checkbox("Hide NPCs and event objects entirely", ref C.BenchHideEvents)) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("By default, NPCs retail doesn't know become a placeholder NPC and unknown event objects become invisible. Applies on next Load.");
                 var npc = (int)C.BenchPlaceholderNpc;
