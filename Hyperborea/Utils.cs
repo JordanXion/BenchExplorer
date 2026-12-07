@@ -366,6 +366,7 @@ public unsafe static class Utils
 
     public static void Revert()
     {
+        Bench.Deactivate(delayed: true);
         if (Svc.Condition[ConditionFlag.Mounted]) Player.Character->Mount.CreateAndSetupMount(0, 0, 0, 0, 0, 0, 0);
         if (UI.SavedPos != null)
         {

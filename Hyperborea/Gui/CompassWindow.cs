@@ -14,7 +14,7 @@ public unsafe class CompassWindow : Window
 {
     public Point3 PlayerPosition = new();
 
-    public CompassWindow() : base("Hyperborea Compass", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.AlwaysAutoResize)
+    public CompassWindow() : base("BenchExplorer Compass", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.AlwaysAutoResize)
     {
         this.IsOpen = true;
         this.RespectCloseHotkey = false;
@@ -152,7 +152,7 @@ public unsafe class CompassWindow : Window
             {
                 ImGui.SameLine();
                 ImGui.SetNextItemWidth(100f);
-                ImGuiEx.SliderFloat("##speed", ref C.NoclipSpeed, 0.05f, 0.5f);
+                ImGuiEx.SliderFloat("##speed", ref C.NoclipSpeed, 0.05f, 1f);
                 C.ForcedFlight = false;
             }
         }

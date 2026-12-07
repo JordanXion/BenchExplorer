@@ -3,7 +3,7 @@
 namespace Hyperborea.Gui;
 public class LogWindow : Window
 {
-    public LogWindow() : base("Hyperborea log")
+    public LogWindow() : base("BenchExplorer log")
     {
         EzConfigGui.WindowSystem.AddWindow(this);
     }

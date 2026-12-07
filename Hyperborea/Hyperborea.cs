@@ -57,15 +57,16 @@ public unsafe class Hyperborea : IDalamudPlugin
         {
             EzConfig.DefaultSerializationFactory = YamlFactory;
             var scale = ImGui.GetIO().FontGlobalScale;
-            var constraint = new WindowSizeConstraints() { MinimumSize = new(300f * scale, 100f), MaximumSize = new(300f * scale, 1000f) };
+            var constraint = new WindowSizeConstraints() { MinimumSize = new(480f * scale, 100f), MaximumSize = new(480f * scale, 1000f) };
             constraint.MaximumSize /= ImGuiHelpers.GlobalScaleSafe;
             constraint.MinimumSize /= ImGuiHelpers.GlobalScaleSafe;
             Config = EzConfig.Init<Config>();
             EzConfigGui.Init(UI.DrawNeo);
             EzConfigGui.Window.SizeConstraints = constraint;
             EzConfigGui.Window.Flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar;
-            EzCmd.Add("/hyper", OnCommand);
+            EzCmd.Add("/benchexplorer", OnCommand);
             Memory = new();
+            BenchLoader.Init();
             SettingsWindow = new();
             LogWindow = new();
             DebugWindow = new();
@@ -100,6 +101,7 @@ public unsafe class Hyperborea : IDalamudPlugin
     bool IsLButtonPressed = false;
     private void Tick()
     {
+        Bench.Update();
         if(Enabled)
         {
             if (C.FastTeleport)
@@ -206,6 +208,7 @@ public unsafe class Hyperborea : IDalamudPlugin
 
     private void OnLogout()
     {
+        Bench.Deactivate();
         if(P.Enabled)
         {
             PluginLog.Warning($"Disconnect detected, opcode redownload scheduled.");
@@ -265,10 +268,13 @@ public unsafe class Hyperborea : IDalamudPlugin
 
     public void Dispose()
     {
+        Bench.Deactivate();
         if(Svc.ClientState.IsLoggedIn && Enabled)
         {
             Utils.Revert();
         }
+        Bench.Dispose();
+        BenchLoader.Dispose();
         ECommonsMain.Dispose();
         P = null;
     }

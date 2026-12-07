@@ -17,7 +17,7 @@ using OpcodeUpdater = Hyperborea.Services.OpcodeUpdaterService.OpcodeUpdater;
 namespace Hyperborea.Gui;
 public unsafe class DebugWindow: Window
 {
-    public DebugWindow() : base("Hyperborea Debug Window")
+    public DebugWindow() : base("BenchExplorer Debug Window")
     {
         EzConfigGui.WindowSystem.AddWindow(this);
     }
@@ -36,7 +36,7 @@ public unsafe class DebugWindow: Window
     void DrawOpcodes()
     {
         ImGui.Checkbox("Disable opcode auto-update", ref C.ManualOpcodeManagement);
-        ImGuiEx.HelpMarker($"When enabled, Hyperborea will not make any attempts to update opcodes and you will have to edit them manually every game update. You do not have to enable this checkbox in order to edit opcodes one time. ");
+        ImGuiEx.HelpMarker($"When enabled, BenchExplorer will not make any attempts to update opcodes and you will have to edit them manually every game update. You do not have to enable this checkbox in order to edit opcodes one time. ");
 
         ImGuiEx.TextWrapped($"""
                 Enter ZoneDown opcodes.

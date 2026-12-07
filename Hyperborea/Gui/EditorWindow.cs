@@ -19,7 +19,7 @@ public unsafe class EditorWindow : Window
     Dictionary<string, HashSet<uint>> BgToTerritoryType = [];
     internal uint SelectedTerritory = 0;
     uint TerrID => SelectedTerritory == 0 ? Svc.ClientState.TerritoryType : SelectedTerritory;
-    public EditorWindow() : base("Hyperborea Zone Editor")
+    public EditorWindow() : base("BenchExplorer Zone Editor")
     {
         EzConfigGui.WindowSystem.AddWindow(this);
         foreach(var x in Svc.Data.GetExcelSheet<TerritoryType>())
