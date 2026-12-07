@@ -2,9 +2,10 @@
 // See NOTICE.md.
 
 using ECommons.GameHelpers;
-using Lumina;
+using Lumina.Data;
 using Lumina.Excel.Sheets;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace Hyperborea;
 
@@ -30,8 +31,8 @@ public static unsafe class Bench
 
     public static bool Active { get; private set; }
     public static string Status = "";
-    static GameData benchData;
-    static string benchDataPath;
+    static string benchIndexDir;
+    static readonly Dictionary<string, Dictionary<uint, (string Dat, long Offset)>> benchIndexes = [];
     static readonly object benchLock = new();
     static HashSet<int> skipTypes = [];
     static long clearRedirectsAt;
@@ -48,16 +49,43 @@ public static unsafe class Bench
         return null;
     }
 
-    static GameData GetBenchData()
+    /// <summary>
+    /// Reads a file from the benchmark's sqpack. Only the .index2 files are used: Lumina's GameData prefers .index files
+    /// and throws on duplicate entries, and TexTools adds .index files to the benchmark that break both.
+    /// Same lookup as Lumina otherwise: category and repository from the path, every chunk, first match wins.
+    /// </summary>
+    static byte[] ReadBenchFile(string path)
     {
         var dir = SqpackDir(C.BenchPath) ?? throw new InvalidOperationException("Benchmark folder not found. Point it at the benchmark's 'game' folder.");
-        if (benchData == null || benchDataPath != dir)
+        if (benchIndexDir != dir) { benchIndexes.Clear(); benchIndexDir = dir; }
+        var parts = path.Split('/');
+        if (parts.Length < 2 || !Repository.CategoryNameToIdMap.TryGetValue(parts[0], out var cat)) return null;
+        var repo = Regex.IsMatch(parts[1], @"^ex\d") ? parts[1] : "ffxiv";
+        var prefix = $"{cat:x2}{(repo == "ffxiv" ? 0 : repo[2] - '0'):x2}";
+        if (!benchIndexes.TryGetValue(repo + prefix, out var table))
         {
-            benchData?.Dispose();
-            benchData = new GameData(dir, new LuminaOptions { PanicOnSheetChecksumMismatch = false, CacheFileResources = false, LoadMultithreaded = false });
-            benchDataPath = dir;
+            benchIndexes[repo + prefix] = table = [];
+            var repoDir = Path.Combine(dir, repo);
+            if (!Directory.Exists(repoDir)) return null;
+            foreach (var index in Directory.EnumerateFiles(repoDir, prefix + "*.win32.index2").Where(f => Regex.IsMatch(Path.GetFileName(f), @"^[0-9a-f]{6}\.win32\.index2$")).Order())
+            {
+                using var r = new BinaryReader(File.OpenRead(index));
+                r.BaseStream.Position = 0x0C;
+                r.BaseStream.Position = r.ReadUInt32() + 8; // index header, after its size and version
+                var offset = r.ReadUInt32();
+                var count = r.ReadUInt32() / 8;
+                r.BaseStream.Position = offset;
+                for (var k = 0; k < count; k++)
+                {
+                    var hash = r.ReadUInt32();
+                    var data = r.ReadUInt32();
+                    if ((data & 1) == 0) table.TryAdd(hash, (index[..^"index2".Length] + "dat" + ((data & 0xE) >> 1), (data & ~0xFu) * 8L));
+                }
+            }
         }
-        return benchData;
+        if (!table.TryGetValue(Lumina.Misc.Crc32.Get(path), out var entry) || !File.Exists(entry.Dat)) return null;
+        using var stream = new SqPackStream(new FileInfo(entry.Dat));
+        return stream.ReadFile<FileResource>(entry.Offset).Data;
     }
 
     static string DonorLvb()
@@ -115,7 +143,7 @@ public static unsafe class Bench
             if (!File.Exists(dest))
             {
                 byte[] bytes;
-                lock (benchLock) bytes = GetBenchData().GetFile(path)?.Data;
+                lock (benchLock) bytes = ReadBenchFile(path);
                 if (bytes == null) return null;
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 File.WriteAllBytes(dest, bytes);
@@ -246,8 +274,7 @@ public static unsafe class Bench
     public static void Dispose()
     {
         Deactivate();
-        benchData?.Dispose();
-        benchData = null;
+        benchIndexes.Clear();
     }
 }
 
