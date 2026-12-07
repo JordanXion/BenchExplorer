@@ -3,7 +3,7 @@
     "Author": "Jxrdxn",
     "Name": "BenchExplorer",
     "InternalName": "BenchExplorer",
-    "AssemblyVersion": "1.1.0.1",
+    "AssemblyVersion": "1.1.0.2",
     "Description": "Explore Evercold Benchmark zones in the real game client. A fork of Hyperborea. Requires a copy of the benchmark.",
     "Punchline": "Explore Evercold Benchmark zones",
     "ApplicableVersion": "any",
@@ -12,7 +12,7 @@
     "DownloadLinkInstall": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
     "DownloadLinkUpdate": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
     "DownloadLinkTesting": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
-    "LastUpdate": 1796664823,
+    "LastUpdate": 1796670625,
     "AcceptsFeedback": false
   }
 ]
