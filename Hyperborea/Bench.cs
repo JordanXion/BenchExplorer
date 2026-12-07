@@ -2,6 +2,7 @@
 // See NOTICE.md.
 
 using ECommons.GameHelpers;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Environment;
 using Lumina.Data;
 using Lumina.Excel.Sheets;
 using System.IO;
@@ -36,6 +37,7 @@ public static unsafe class Bench
     static readonly object benchLock = new();
     static HashSet<int> skipTypes = [];
     static long clearRedirectsAt;
+    static byte? weatherBeforeLoad;
 
     public static string CacheDir => Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "bench-cache");
 
@@ -122,6 +124,7 @@ public static unsafe class Bench
         BenchLoader.SetRedirects(new() { [donorLvb] = lvb }, CacheDir);
         Active = true;
 
+        if (Gui.UI.SavedZoneState == null) weatherBeforeLoad = EnvManager.Instance()->ActiveWeather;
         var l = FFXIVClientStructs.FFXIV.Client.LayoutEngine.LayoutWorld.Instance()->ActiveLayout;
         Gui.UI.SavedZoneState ??= new SavedZoneState(l->TerritoryTypeId, Player.Object.Position);
         Utils.LoadZone(C.BenchDonorTerritory, false, false);
@@ -131,14 +134,15 @@ public static unsafe class Bench
 
     /// <summary>
     /// A file the game asked for that retail doesn't have: unpack it from the benchmark to the cache and return its disk path
-    /// (layouts are patched first). Returns null if retail has the file or the benchmark doesn't.
+    /// (layouts are patched first). Returns null if retail has the file (except for <see cref="PreferBench"/> paths, where the benchmark copy wins) or the benchmark doesn't.
     /// Without this, retail shows "Could not locate data files" and the load hangs.
     /// </summary>
     static string Serve(string path)
     {
         try
         {
-            if (Svc.Data.FileExists(path)) return null;
+            // Retail ships placeholders or older versions of some 8.0 sky/cloud files (sky_520.tex is a grey checker); the benchmark has the real ones.
+            if (!PreferBench(path) && Svc.Data.FileExists(path)) return null;
             var dest = Path.Combine(CacheDir, path.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(dest))
             {
@@ -159,6 +163,8 @@ public static unsafe class Bench
             return null;
         }
     }
+
+    static bool PreferBench(string path) => path.StartsWith("bgcommon/nature/");
 
     /// <summary>
     /// Writes a copy of an .lgb with its layer count set to 0 (an empty but valid layer group).
@@ -260,6 +266,10 @@ public static unsafe class Bench
     {
         if (!Active) return;
         Active = false;
+        // Put the weather back so a benchmark-only weather id doesn't carry over into the next zone.
+        var env = EnvManager.Instance();
+        if (env != null && weatherBeforeLoad is byte w) env->ActiveWeather = w;
+        if (delayed) weatherBeforeLoad = null;
         if (delayed)
         {
             clearRedirectsAt = Environment.TickCount64 + 10_000;

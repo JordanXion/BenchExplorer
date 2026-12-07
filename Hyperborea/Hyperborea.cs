@@ -67,6 +67,7 @@ public unsafe class Hyperborea : IDalamudPlugin
             EzCmd.Add("/benchexplorer", OnCommand);
             Memory = new();
             BenchLoader.Init();
+            SoundGuard.Init();
             SettingsWindow = new();
             LogWindow = new();
             DebugWindow = new();
@@ -275,6 +276,7 @@ public unsafe class Hyperborea : IDalamudPlugin
         }
         Bench.Dispose();
         BenchLoader.Dispose();
+        SoundGuard.Dispose();
         ECommonsMain.Dispose();
         P = null;
     }
