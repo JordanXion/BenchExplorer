@@ -1,3 +1,4 @@
+![Downloads](https://img.shields.io/github/downloads/JordanXion/BenchExplorer/total)
 # BenchExplorer
 Repo: `https://raw.githubusercontent.com/JordanXion/BenchExplorer/main/repo.json`
 
