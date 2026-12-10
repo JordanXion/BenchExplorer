@@ -58,6 +58,30 @@ public static class BenchUI
             ImGui.SameLine();
             if (ImGuiEx.IconButton(FontAwesomeIcon.Cog)) P.SettingsWindow.IsOpen = true;
 
+            if (ImGui.CollapsingHeader("Overlay", ImGuiTreeNodeFlags.DefaultOpen))
+            {
+                if (ImGui.Checkbox("Show overlay", ref C.BenchOverlay)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Draws the map's areas from its layout data: FATE zones, spawn areas, quest areas and more.\nThe counts are for the loaded map.");
+                if (!C.BenchOverlay) ImGui.BeginDisabled();
+                ImGui.Indent();
+                if (C.BenchOverlayCategories.Length != Areas.CategoryNames.Length) Array.Resize(ref C.BenchOverlayCategories, Areas.CategoryNames.Length);
+                for (var i = 0; i < Areas.CategoryNames.Length; i++)
+                {
+                    if (ImGui.Checkbox($"{Areas.CategoryNames[i]} ({Areas.Counts[i]})", ref C.BenchOverlayCategories[i])) ECommons.Configuration.EzConfig.Save();
+                    ImGuiEx.Tooltip(Areas.CategoryTooltips[i]);
+                }
+                ImGui.Spacing();
+                if (ImGui.Checkbox("Layer names", ref C.BenchOverlayLabels)) ECommons.Configuration.EzConfig.Save();
+                ImGui.SameLine();
+                if (ImGui.Checkbox("Fill", ref C.BenchOverlayFill)) ECommons.Configuration.EzConfig.Save();
+                ImGui.SameLine();
+                if (ImGui.Checkbox("Spawn points", ref C.BenchOverlaySpawnPoints)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Dots for the individual spawn positions stored in spawn areas.");
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderFloat("Distance", ref C.BenchOverlayDistance, 20f, 1000f, "%.0f")) ECommons.Configuration.EzConfig.Save();
+                ImGui.Unindent();
+                if (!C.BenchOverlay) ImGui.EndDisabled();
+            }
             if (ImGui.CollapsingHeader("NPCs and mobs"))
             {
                 if (ImGui.Checkbox("Varied NPC placeholders", ref C.BenchVariedNpcs)) ECommons.Configuration.EzConfig.Save();

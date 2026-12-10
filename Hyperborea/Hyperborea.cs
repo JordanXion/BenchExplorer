@@ -44,6 +44,7 @@ public unsafe class Hyperborea : IDalamudPlugin
     public CompassWindow CompassWindow;
     public ZoneData BuiltInZoneData;
     public Overlay Overlay;
+    public AreaOverlay AreaOverlay;
     public bool Noclip = false;
     public List<FestivalData> FestivalDatas;
     public bool AllowedOperation = false;
@@ -84,6 +85,7 @@ public unsafe class Hyperborea : IDalamudPlugin
             new EzFrameworkUpdate(Tick);
             Overlay = new();
             Nameplates.Init();
+            AreaOverlay = new();
             FestivalDatas = EzConfig.DefaultSerializationFactory.Deserialize<List<FestivalData>>(File.ReadAllText(Path.Combine(Svc.PluginInterface.AssemblyLocation.DirectoryName, "festivals.yaml")));
             foreach(var x in Svc.Data.GetExcelSheet<Festival>())
             {

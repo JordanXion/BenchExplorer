@@ -18,6 +18,13 @@ public class Config : IEzConfig
     public bool BenchVerboseLog = false;
     /// <summary>ENpcBase row shown in place of bench NPCs that retail doesn't have (default: a wandering minstrel).</summary>
     public uint BenchPlaceholderNpc = 1000533;
+    /// <summary>Area overlay master toggle, per-category toggles (see <see cref="Areas.Category"/>) and options.</summary>
+    public bool BenchOverlay = true;
+    public bool[] BenchOverlayCategories = [true, true, true, true, true, true, true];
+    public float BenchOverlayDistance = 500f;
+    public bool BenchOverlayLabels = true;
+    public bool BenchOverlayFill = true;
+    public bool BenchOverlaySpawnPoints = true;
     /// <summary>Give each unknown NPC a story character chosen from its ID instead of all using <see cref="BenchPlaceholderNpc"/>.</summary>
     public bool BenchVariedNpcs = true;
     /// <summary>Debug maps: show mob placements as monster placeholders (one species per mob ID) instead of removing them.</summary>

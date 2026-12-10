@@ -24,6 +24,9 @@ The benchmark doesn't include NPC or enemy data, so everything you see stands in
 
 These can be toggled under "NPCs and mobs".
 
+The "Overlay" section draws the map's areas from its layout data: FATE zones, hunt, gimmick and gathering spawn areas,
+quest areas and more, each type toggleable.
+
 Based on Hyperborea.
 
 ## Usage

@@ -152,6 +152,7 @@ public static unsafe class Bench
         MobNames.Clear();
         HuntMobs.Clear();
         PlacedNpcs.Clear();
+        Areas.Clear();
         npcAppearance.Clear();
         repeatedNpc = null;
         Nameplates.Reset();
@@ -161,6 +162,7 @@ public static unsafe class Bench
             var levelDir = scene.Lvb[..scene.Lvb.LastIndexOf('/')];
             if (debugPacks) MobRanks(levelDir);
             LoadNpcs(levelDir);
+            LoadAreas(levelDir);
         }
         catch (Exception e) { e.Log(); }
         skipTypes = C.BenchSkipInstanceTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -285,6 +287,50 @@ public static unsafe class Bench
     static readonly Dictionary<uint, uint> npcAppearance = [];
     /// <summary>An NPC ID placed more than once on the loaded map (Field 2: one ID 99 times); it keeps the single placeholder NPC.</summary>
     static uint? repeatedNpc;
+
+    /// <summary>Collects the map's trigger areas and spawn areas for the overlay (see <see cref="Areas"/>).</summary>
+    static void LoadAreas(string levelDir)
+    {
+        foreach (var file in new[] { "planmap", "planevent", "planlive" })
+        {
+            byte[] d;
+            lock (benchLock) d = ReadBenchFile($"{levelDir}/{file}.lgb");
+            if (d == null || !IsLgb(d)) continue;
+            float F(int o) => BitConverter.ToSingle(d, o);
+            ForEachInstance(d, (inst, layer) =>
+            {
+                var type = BitConverter.ToInt32(d, inst);
+                if (type is not (40 or 41 or 49 or 57 or 67)) return; // PopRange, ExitRange, EventRange, CollisionBox, GimmickRange
+                var pos = new Vector3(F(inst + 12), F(inst + 16), F(inst + 20));
+                var rotY = F(inst + 0x1C);
+                var scale = new Vector3(F(inst + 0x24), F(inst + 0x28), F(inst + 0x2C));
+                var category = Areas.CategoryFor(file, layer);
+                var typeName = type switch { 40 => "PopRange", 41 => "ExitRange", 49 => "EventRange", 57 => "CollisionBox", _ => "GimmickRange" };
+                if (type == 40)
+                {
+                    // Spawn offsets: (offset, count) at +0x30 after the pop type, offset relative to +0x30. Stored as (x, z, y)
+                    // judging by the values (small third component); unverified.
+                    var off = BitConverter.ToInt32(d, inst + 0x34);
+                    var count = Math.Clamp(BitConverter.ToInt32(d, inst + 0x38), 0, 64);
+                    var points = new List<Vector3>();
+                    for (var k = 0; k < count; k++)
+                    {
+                        var o = inst + 0x30 + off + 12 * k;
+                        if (o + 12 > d.Length) break;
+                        var p = new Vector3(F(o), F(o + 8), F(o + 4));
+                        if (p.LengthSquared() > 1e-6f) points.Add(p);
+                    }
+                    Areas.Add(new(category, Areas.Shape.Spawn, pos, rotY, scale, layer, typeName, [.. points]));
+                }
+                else
+                {
+                    var shape = BitConverter.ToInt32(d, inst + 0x30) == 1 ? Areas.Shape.Box : Areas.Shape.Cylinder; // 1 box, 3 cylinder
+                    Areas.Add(new(category, shape, pos, rotY, scale, layer, typeName, []));
+                }
+            });
+        }
+        PluginLog.Information($"[Bench] {Areas.List.Count} areas: {string.Join(", ", Areas.CategoryNames.Select((n, i) => $"{n} {Areas.Counts[i]}"))}");
+    }
 
     static void LoadNpcs(string levelDir)
     {
