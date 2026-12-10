@@ -3,16 +3,16 @@
     "Author": "Jxrdxn",
     "Name": "BenchExplorer",
     "InternalName": "BenchExplorer",
-    "AssemblyVersion": "1.2.0.0",
-    "Description": "Explore Evercold Benchmark zones in the real game client. A fork of Hyperborea. Requires a copy of the benchmark.",
-    "Punchline": "Explore Evercold Benchmark zones",
+    "AssemblyVersion": "1.3.0.0",
+    "Description": "Explore content from the Evercold benchmark in the real game client. A fork of Hyperborea. Requires a copy of the benchmark.",
+    "Punchline": "Explore Evercold benchmark content",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/JordanXion/BenchExplorer",
     "DalamudApiLevel": 15,
     "DownloadLinkInstall": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
     "DownloadLinkUpdate": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
     "DownloadLinkTesting": "https://github.com/JordanXion/BenchExplorer/releases/latest/download/latest.zip",
-    "LastUpdate": 1796898474,
+    "LastUpdate": 1796930897,
     "AcceptsFeedback": false
   }
 ]
