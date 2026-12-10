@@ -129,6 +129,7 @@ public static unsafe class Showcase
             catch (Exception e) { e.Log(); Status = $"Spawning failed: {e.Message}"; }
             return;
         }
+        if (traceUntil != 0 && Environment.TickCount64 > traceUntil) DumpTrace();
         if (loops.Count == 0 || Environment.TickCount64 < nextLoop) return;
         nextLoop = Environment.TickCount64 + 4000;
         var com = ClientObjectManager.Instance();
@@ -220,6 +221,7 @@ public static unsafe class Showcase
         time->EorzeaTimeOverride = Hour * 3600;
         time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
+        if (kind == ShowcaseKind.Animations) StartTrace();
         if (count == all.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
@@ -265,8 +267,47 @@ public static unsafe class Showcase
         go->EnableDraw();
     }
 
+    static long traceUntil;
+    static readonly string[] Races = ["0101", "0104", "0201", "0204", "0301", "0401", "0501", "0504", "0601", "0604", "0701", "0801", "0901", "1001", "1101", "1104", "1201", "1204", "1301", "1401", "1501", "1601", "1701", "1801"];
+
+    /// <summary>Records for 20 s which animation files the game checks for and requests (see showcase-debug.txt).</summary>
+    static void StartTrace()
+    {
+        while (BenchLoader.Trace.TryDequeue(out _)) { }
+        BenchLoader.TraceCrc.Clear();
+        foreach (var t in ShowcaseData.Timelines)
+        {
+            var key = Key(t.Values);
+            var parts = key.Split('/');
+            // ws/bt_2km_emp/ws_s14_bm -> a0001/bt_2km_emp/ws/bt_2km_emp/ws_s14_bm.pap; others -> a0001/bt_common/<key>.pap
+            var folder = parts.Length >= 3 && parts[0] == "ws" ? parts[1] : "bt_common";
+            BenchLoader.TraceCrc[BenchLoader.Crc64($"chara/action/{key}.tmb")] = $"chara/action/{key}.tmb";
+            foreach (var r in Races)
+            {
+                var pap = $"chara/human/c{r}/animation/a0001/{folder}/{key}.pap";
+                BenchLoader.TraceCrc[BenchLoader.Crc64(pap)] = pap;
+            }
+        }
+        BenchLoader.TraceFilter = k => k.EndsWith(".pap") || k.EndsWith(".tmb") || k.Contains("_bm");
+        traceUntil = Environment.TickCount64 + 20000;
+    }
+
+    static void DumpTrace()
+    {
+        traceUntil = 0;
+        BenchLoader.TraceFilter = null;
+        var lines = BenchLoader.Trace.ToArray();
+        try
+        {
+            File.AppendAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"),
+                $"\n--- 20 s trace: {lines.Length} entries ---\n" + string.Join("\n", lines.Distinct()) + "\n");
+        }
+        catch { }
+    }
+
     public static void Despawn()
     {
+        if (traceUntil != 0) DumpTrace();
         pending = ShowcaseKind.None;
         if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
         loops.Clear();

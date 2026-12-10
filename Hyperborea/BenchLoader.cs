@@ -168,6 +168,11 @@ public static unsafe class BenchLoader
         return true;
     }
 
+    /// <summary>Diagnostics: when set, game paths requested (filtered) and existence checks of watched CRC64s are recorded.</summary>
+    public static Func<string, bool> TraceFilter;
+    public static readonly ConcurrentDictionary<ulong, string> TraceCrc = new();
+    public static readonly ConcurrentQueue<string> Trace = new();
+
     static bool TryRedirect(byte* path, out (nint Path, uint Hash) target)
     {
         target = default;
@@ -175,11 +180,14 @@ public static unsafe class BenchLoader
         if (table == null || path == null) return false;
         var s = Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(path));
         var key = s.ToLowerInvariant();
+        if (TraceFilter != null && TraceFilter(key) && Trace.Count < 5000)
+            Trace.Enqueue($"request {key}: {(table.ContainsKey(key) ? "redirected" : missChecked.ContainsKey(key) ? "checked before" : "new")}");
         if (!table.TryGetValue(key, out target))
         {
             // Not in the table yet: ask whether the benchmark has it (and retail doesn't). Each path is checked once per load.
             if (OnMiss == null || key.Length == 0 || key[0] == '|' || key.Contains(':') || !missChecked.TryAdd(key, true)) return false;
             var disk = OnMiss(key);
+            if (TraceFilter != null && TraceFilter(key)) Trace.Enqueue($"  {key}: {(disk == null ? "not served (retail has it, or the benchmark doesn't)" : "served from the benchmark")}");
             if (disk == null || !MakeEntry(disk, out var entry)) return false;
             table[key] = entry;
             target = entry;
@@ -257,7 +265,7 @@ public static unsafe class BenchLoader
     }
 
     /// <summary>FFXIV CRC64: CRC32 of the folder in the upper bytes, CRC32 of the file name in the lower bytes.</summary>
-    static ulong Crc64(string lowerPath)
+    internal static ulong Crc64(string lowerPath)
     {
         var slash = lowerPath.LastIndexOf('/');
         if (slash < 0) return Lumina.Misc.Crc32.Get(lowerPath);
@@ -266,6 +274,8 @@ public static unsafe class BenchLoader
 
     static nint CheckFileStateDetour(nint ptr, ulong crc64)
     {
+        if (TraceCrc.TryGetValue(crc64, out var traced) && Trace.Count < 5000)
+            Trace.Enqueue($"exists? {traced}: {(checkFileStateHook.Original(ptr, crc64) != 0 ? "yes" : "no")}");
         if (customCrc.TryGetValue(crc64, out var ext))
         {
             switch (ext)
