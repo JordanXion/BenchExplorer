@@ -78,7 +78,7 @@ public static class BenchUI
                 if (ImGui.Checkbox("Spawn points", ref C.BenchOverlaySpawnPoints)) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("Dots for the individual spawn positions stored in spawn areas.");
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat("Distance", ref C.BenchOverlayDistance, 20f, 1000f, "%.0f")) ECommons.Configuration.EzConfig.Save();
+                if (ImGui.SliderFloat("Distance", ref C.BenchOverlayDistance, 20f, 5000f, "%.0f")) ECommons.Configuration.EzConfig.Save();
                 ImGui.Unindent();
                 if (!C.BenchOverlay) ImGui.EndDisabled();
             }

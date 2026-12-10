@@ -21,7 +21,7 @@ public class Config : IEzConfig
     /// <summary>Area overlay master toggle, per-category toggles (see <see cref="Areas.Category"/>) and options.</summary>
     public bool BenchOverlay = true;
     public bool[] BenchOverlayCategories = [true, true, true, true, true, true, true];
-    public float BenchOverlayDistance = 500f;
+    public float BenchOverlayDistance = 1000f;
     public bool BenchOverlayLabels = true;
     public bool BenchOverlayFill = true;
     public bool BenchOverlaySpawnPoints = true;

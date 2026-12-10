@@ -97,11 +97,21 @@ public class AreaOverlay : Window
         return pts;
     }
 
+    /// <summary>
+    /// A rotated rectangle, each side split into short pieces: an edge is only drawn when both its ends project onto the screen,
+    /// so with just the 4 corners a box vanished whenever a corner was off-screen or behind the camera.
+    /// </summary>
     static Vector3[] Rect(Vector3 center, float rotY, float hx, float hz)
     {
         var (sin, cos) = MathF.SinCos(rotY);
         Vector3 P(float x, float z) => center + new Vector3(x * cos + z * sin, 0, -x * sin + z * cos);
-        return [P(-hx, -hz), P(hx, -hz), P(hx, hz), P(-hx, hz)];
+        Vector3[] corners = [P(-hx, -hz), P(hx, -hz), P(hx, hz), P(-hx, hz)];
+        const int perSide = Segments / 4;
+        var pts = new Vector3[4 * perSide];
+        for (var c = 0; c < 4; c++)
+            for (var k = 0; k < perSide; k++)
+                pts[c * perSide + k] = Vector3.Lerp(corners[c], corners[(c + 1) % 4], (float)k / perSide);
+        return pts;
     }
 
     /// <summary>Outline plus faint fill. Edges with an end behind the camera are skipped; the fill only when all of it is in front.</summary>
