@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // See NOTICE.md.
-// Generated: every animation file (.pap) the benchmark loaded during its run.
+// Generated: every animation file (.pap) the benchmark loaded during its run (bodies, monsters, weapons).
 
 namespace Hyperborea;
 
@@ -1113,5 +1113,49 @@ public static class ShowcaseAnimationFiles
         "chara/monster/m8544/animation/a0001/bt_common/resident/monster.pap",
         "chara/monster/m8545/animation/a0001/bt_common/resident/monster.pap",
         "chara/monster/m9994/animation/a0001/bt_common/resident/monster.pap",
+        "chara/weapon/w0532/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w0532/animation/s0001/body/material.pap",
+        "chara/weapon/w0636/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w0640/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w0640/animation/s0002/body/material.pap",
+        "chara/weapon/w0827/animation/s0003/body/material.pap",
+        "chara/weapon/w1001/animation/s0001/body/material.pap",
+        "chara/weapon/w1033/animation/s0002/body/material.pap",
+        "chara/weapon/w1523/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w1523/animation/s0001/body/material.pap",
+        "chara/weapon/w1756/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w1769/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w1906/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w1911/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2030/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2157/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2157/animation/s0001/body/material.pap",
+        "chara/weapon/w2215/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2305/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2305/animation/s0006/body/material.pap",
+        "chara/weapon/w2376/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2376/animation/s0001/body/material.pap",
+        "chara/weapon/w2501/animation/s0008/body/material.pap",
+        "chara/weapon/w2601/animation/s0002/body/material.pap",
+        "chara/weapon/w2651/animation/s0002/body/material.pap",
+        "chara/weapon/w2701/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2701/animation/s0001/body/material.pap",
+        "chara/weapon/w2830/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2901/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w2901/animation/s0002/body/material.pap",
+        "chara/weapon/w2951/animation/s0008/body/material.pap",
+        "chara/weapon/w3101/animation/s0004/body/material.pap",
+        "chara/weapon/w3151/animation/s0004/body/material.pap",
+        "chara/weapon/w3202/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w3252/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w3301/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w3332/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w5001/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w5561/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w5681/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w7001/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w7201/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w8037/animation/a0001/wp_common/resident/weapon.pap",
+        "chara/weapon/w9033/animation/s0001/body/material.pap",
     ];
 }

@@ -248,6 +248,8 @@ public static unsafe class Showcase
         var dd = &chara->DrawData;
         if (IsHuman(l.ModelChara))
         {
+            // As an NPC, not a player: the game only renders NPC-only faces (e.g. Hildibrand's and Visna's, 200+) on NPCs.
+            go->ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.BattleNpc;
             for (var i = 0; i < 26; i++) dd->CustomizeData.Data[i] = l.Customize[i];
             for (var s = 0; s < 10; s++)
             {
