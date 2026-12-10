@@ -15,14 +15,16 @@ using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.Object
 
 namespace Hyperborea;
 
-public enum ShowcaseKind { None, Npcs, Monsters, Animations, Cutscene }
+public enum ShowcaseKind { None, Npcs, Monsters, Animations, Cutscene, NewAnimations }
 
 /// <summary>
 /// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in a retail zone, with clear weather at 13:00:
 /// - NPCs: the 163 ENpcBase rows only the benchmark has (looks and gear from its sheets; names aren't in the data);
 /// - Monsters: <see cref="BenchModels.Models"/>;
 /// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job;
-/// - Cutscene: the body animations of the benchmark's cutscenes, each looping on a character of its body type.
+/// - Cutscene: the body animations of the benchmark's cutscenes, each looping on a character of its body type;
+/// - NewAnimations: the benchmark's other new body animations (<see cref="ShowcaseData.NewAnimations"/>).
+/// The animation maps also have a browser: every animation of the three, one at a time, on a character in front of the player.
 /// Benchmark files retail lacks are served while a showcase is loaded, like for the benchmark maps.
 /// </summary>
 public static unsafe class Showcase
@@ -78,7 +80,7 @@ public static unsafe class Showcase
     }
 
     /// <summary>The scenes that play animations: they need Penumbra (see <see cref="AddAnimationMod"/>).</summary>
-    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations or ShowcaseKind.Cutscene;
+    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations or ShowcaseKind.Cutscene or ShowcaseKind.NewAnimations;
 
     static List<Entry> Entries(ShowcaseKind kind)
     {
@@ -104,6 +106,8 @@ public static unsafe class Showcase
                         : new Entry(byId[t.Actor], Key(t.Values), t.Row))];
             case ShowcaseKind.Cutscene:
                 return CutsceneEntries(npcs);
+            case ShowcaseKind.NewAnimations:
+                return NewEntries(npcs);
         }
         return [];
     }
@@ -208,8 +212,23 @@ public static unsafe class Showcase
         if (kind != ShowcaseKind.Npcs && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
         cutsceneRows.Clear();
         cutsceneFiles.Clear();
-        var all = Entries(kind); // the cutscene's entries also fill its rows and files
-        IReadOnlyList<(uint Row, string Values)> rowValues = kind == ShowcaseKind.Cutscene ? cutsceneRows : AnimationRows();
+        browser.Clear();
+        List<Entry> all;
+        IReadOnlyList<(uint Row, string Values)> rowValues = [];
+        if (NeedsPenumbra(kind))
+        {
+            // All three animation maps' animations are set up on each, for the browser; the grid shows this map's.
+            freeRows = FreeRows();
+            var catalog = new Dictionary<ShowcaseKind, List<Entry>>();
+            foreach (var k in new[] { ShowcaseKind.Animations, ShowcaseKind.Cutscene, ShowcaseKind.NewAnimations })
+                catalog[k] = Entries(k); // the cutscene and new animations also fill their rows and files
+            all = catalog[kind];
+            rowValues = [.. AnimationRows(), .. cutsceneRows];
+            foreach (var (k, list) in catalog)
+                foreach (var e in list)
+                    if (!e.Name.StartsWith("CONTROL")) browser.Add((k switch { ShowcaseKind.Animations => "action", ShowcaseKind.Cutscene => "cutscene", _ => "new" }, e));
+        }
+        else all = Entries(kind);
         var noAnimations = NeedsPenumbra(kind) && !PatchTimelines(rowValues);
         string modError = null;
         if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(cutsceneFiles) : "Penumbra isn't loaded";
@@ -223,7 +242,7 @@ public static unsafe class Showcase
         };
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
-        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations or ShowcaseKind.Cutscene => 14f, _ => 10f };
+        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations or ShowcaseKind.Cutscene or ShowcaseKind.NewAnimations => 14f, _ => 10f };
         var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (NeedsPenumbra(kind) ? 1.5 : 1)));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
@@ -276,7 +295,7 @@ public static unsafe class Showcase
         time->EorzeaTimeOverride = Hour * 3600;
         time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
-        if (count == all.Count) Status = $"{count} {(kind == ShowcaseKind.Cutscene ? "cutscene characters" : kind.ToString().ToLowerInvariant())} spawned.";
+        if (count == all.Count) Status = $"{count} {kind switch { ShowcaseKind.Cutscene => "cutscene characters", ShowcaseKind.NewAnimations => "characters", _ => kind.ToString().ToLowerInvariant() }} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
         else if (modError != null) timelineError = modError;
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
@@ -475,6 +494,7 @@ public static unsafe class Showcase
         if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
         loops.Clear();
         names.Clear();
+        browserSlot = null;
         if (spawned.Count == 0) { Kind = ShowcaseKind.None; return; }
         var com = ClientObjectManager.Instance();
         foreach (var idx in spawned)
@@ -828,7 +848,7 @@ public static unsafe class Showcase
         var entries = new List<Entry>();
         // Each row gets the values of a benchmark row that plays a plain body animation (mon_sp006_bm), with its own key.
         var template = ShowcaseData.Timelines.First(t => Key(t.Values) == "mon_sp/m7102/mon_sp006_bm").Values.Split(',');
-        var free = new Queue<uint>(ShowcaseData.Timelines.Select(t => t.Row));
+        var free = freeRows;
         var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
         Directory.CreateDirectory(tmbDir);
         foreach (var spec in CutscenePaps)
@@ -859,6 +879,135 @@ public static unsafe class Showcase
                 entries.Add(new Entry(look, $"{model}: {cycle.Count} cutscene animations in turn", cycle[0].Row, [.. cycle.Select(x => x.Row)], [.. cycle.Select(x => x.Ms)]));
         }
         return entries;
+    }
+
+    /// <summary>
+    /// Rows for the animations that get keys of their own (cutscene, new): ActionTimeline rows retail leaves blank (no key),
+    /// from 20000 up, so they're nothing the game plays.
+    /// </summary>
+    static Queue<uint> freeRows = new();
+
+    static Queue<uint> FreeRows() => new(Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>()
+        .Where(r => r.RowId >= 20000 && r.Key.ExtractText().Length == 0).Select(r => r.RowId));
+
+    /// <summary>
+    /// One character per new animation; start/loop/end sets (name_1, name_2lp, name_3) share one, which plays them in turn.
+    /// Each gets a row and key (bm_new/name), its .pap served at that key's path for the body, and the benchmark's timeline
+    /// for it if there is one (effects, sounds), else a made one. Fills <see cref="cutsceneRows"/> and <see cref="cutsceneFiles"/>.
+    /// </summary>
+    static List<Entry> NewEntries(List<Look> npcs)
+    {
+        var entries = new List<Entry>();
+        var template = PlainTemplate();
+        var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
+        Directory.CreateDirectory(tmbDir);
+        var papCache = new Dictionary<uint, (string Disk, List<(string Name, int Frames)> Anims)>();
+        var groups = ShowcaseData.NewAnimations.GroupBy(a => System.Text.RegularExpressions.Regex.Replace(a.Name, "_(1|2lp|3[a-z]?)$", "") + " " + a.Model);
+        foreach (var group in groups)
+        {
+            var cycle = new List<(uint Row, int Ms)>();
+            var model = group.First().Model;
+            var folder = model[0] switch { 'm' => "monster", 'd' => "demihuman", _ => "human" };
+            foreach (var a in group)
+            {
+                if (freeRows.Count == 0) break;
+                if (!papCache.TryGetValue(a.Pap, out var pap))
+                {
+                    var disk = Bench.ServeHash(a.Pap, "pap");
+                    papCache[a.Pap] = pap = (disk, disk == null ? [] : ReadPap(File.ReadAllBytes(disk)));
+                }
+                var anim = pap.Anims.FirstOrDefault(x => x.Name == a.Name);
+                if (pap.Disk == null || anim.Name == null) { PluginLog.Warning($"[Bench] new animation {a.Name}: not in benchmark file {a.Pap:X8}"); continue; }
+                var row = freeRows.Dequeue();
+                var key = $"bm_new/{a.Name}";
+                var values = (string[])template.Clone();
+                values[6] = key;
+                cutsceneRows.Add((row, string.Join(",", values)));
+                var tmb = a.Tmb != 0 ? Bench.ServeHash(a.Tmb, "tmb") : null;
+                if (tmb == null)
+                {
+                    tmb = Path.Combine(tmbDir, $"{a.Name}.tmb");
+                    File.WriteAllBytes(tmb, MakeTmb(a.Name, anim.Frames));
+                }
+                cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
+                cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = pap.Disk;
+                var ms = anim.Frames * 1000 / 30 * (a.Name.EndsWith("lp") ? 2 : 1) + 1000; // loops twice, then a second's pause
+                cycle.Add((row, ms));
+            }
+            if (cycle.Count == 0) continue;
+            var name = group.Count() == 1 ? group.First().Name : string.Join(" > ", group.Select(a => a.Name));
+            if (name.Length > 60) name = $"{group.Key.Split(' ')[0]} ({group.Count()} in turn)";
+            entries.Add(new Entry(LookFor(folder, model, npcs), name, cycle[0].Row, [.. cycle.Select(x => x.Row)], [.. cycle.Select(x => x.Ms)]));
+        }
+        return entries;
+    }
+
+    // Browser: every animation of the three animation maps, one at a time, on a character in front of the player.
+    static readonly List<(string Source, Entry Entry)> browser = [];
+    static int browserIndex;
+    static ushort? browserSlot;
+    static string browserSearch = "";
+
+    /// <summary>Puts browser entry <paramref name="i"/> on a fresh character in front of the player.</summary>
+    static void BrowserShow(int i)
+    {
+        if (browser.Count == 0 || !Player.Available) return;
+        browserIndex = (i % browser.Count + browser.Count) % browser.Count;
+        var com = ClientObjectManager.Instance();
+        if (browserSlot is { } old)
+        {
+            if (com->GetObjectByIndex(old) != null) com->DeleteObjectByIndex(old, 0);
+            spawned.Remove(old);
+            loops.Remove(old);
+            names.Remove(old);
+            browserSlot = null;
+        }
+        var e = browser[browserIndex].Entry;
+        var idx = com->CreateBattleCharacter();
+        if (idx == 0xFFFFFFFF) { Status = "Browser: out of character slots."; return; }
+        var chara = (Character*)com->GetObjectByIndex((ushort)idx);
+        if (chara == null) return;
+        var slot = (ushort)idx;
+        spawned.Add(slot);
+        browserSlot = slot;
+        var me = Player.GameObject;
+        var r = me->Rotation;
+        var giant = e.Look.ModelChara == BenchModels.Giant;
+        var pos = giant ? Center + new Vector3(-2500, 500, 0) : (Vector3)me->Position + new Vector3(MathF.Sin(r), 0, MathF.Cos(r)) * 5;
+        Setup(chara, e, pos, browser[browserIndex].Source == "action", giant ? MathF.PI / 2 : r + MathF.PI);
+        names[slot] = e.Name;
+        loops[slot] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
+        chara->SetMode(CharacterModes.AnimLock, 0);
+        chara->Timeline.BaseOverride = (ushort)(e.Timelines?[0] ?? e.Timeline);
+    }
+
+    /// <summary>The browser's controls (in the benchmark window, while an animation map is loaded).</summary>
+    public static void DrawBrowser()
+    {
+        if (!NeedsPenumbra(Kind) || browser.Count == 0) return;
+        ImGui.TextUnformatted($"Browser ({browser.Count} animations)");
+        if (ImGui.ArrowButton("##prev", ImGuiDir.Left)) BrowserShow(browserIndex - 1);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(380);
+        var current = browserSlot == null ? "(pick one)" : Label(browserIndex);
+        if (ImGui.BeginCombo("##browser", current, ImGuiComboFlags.HeightLarge))
+        {
+            if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+            ImGui.SetNextItemWidth(-1);
+            ImGui.InputTextWithHint("##search", "Search", ref browserSearch, 100);
+            for (var i = 0; i < browser.Count; i++)
+            {
+                var label = Label(i);
+                if (browserSearch.Length > 0 && !label.Contains(browserSearch, StringComparison.OrdinalIgnoreCase)) continue;
+                if (ImGui.Selectable(label, browserSlot != null && i == browserIndex)) BrowserShow(i);
+            }
+            ImGui.EndCombo();
+        }
+        ImGui.SameLine();
+        if (ImGui.ArrowButton("##next", ImGuiDir.Right)) BrowserShow(browserSlot == null ? 0 : browserIndex + 1);
+        ImGui.SameLine();
+        if (ImGui.Button("Replay") && browserSlot != null) BrowserShow(browserIndex);
+        static string Label(int i) => $"[{browser[i].Source}] {browser[i].Entry.Name}##{i}";
     }
 
     public static void Dispose()

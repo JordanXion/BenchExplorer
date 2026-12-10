@@ -156,6 +156,7 @@ public static class BenchUI
                 ImGuiEx.TextWrapped(Bench.Active ? EColor.GreenBright : ImGuiColors.DalamudGrey, Bench.Status);
             if (Bench.Active && scene.Showcase != ShowcaseKind.None && !Showcase.Status.IsNullOrEmpty())
                 ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, Showcase.Status);
+            if (Bench.Active && Showcase.NeedsPenumbra(scene.Showcase)) Showcase.DrawBrowser();
         }
         catch (Exception e)
         {

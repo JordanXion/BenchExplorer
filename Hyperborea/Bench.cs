@@ -36,6 +36,7 @@ public static unsafe class Bench
         new("[Showcase] Monsters", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Monsters),
         new("[Showcase] Animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Animations),
         new("[Showcase] Cutscene animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Cutscene),
+        new("[Showcase] New animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.NewAnimations),
     ];
 
     /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>
@@ -87,7 +88,7 @@ public static unsafe class Bench
     }
 
     /// <summary>Looks a path up in the benchmark's .index2 files (see <see cref="ReadBenchFile"/>).</summary>
-    static (string Dat, long Offset)? FindBenchFile(string path)
+    static (string Dat, long Offset)? FindBenchFile(string path, uint? pathHash = null)
     {
         var dir = SqpackDir(C.BenchPath) ?? throw new InvalidOperationException("Benchmark folder not found. Point it at the benchmark's 'game' folder.");
         if (benchIndexDir != dir) { benchIndexes.Clear(); benchIndexDir = dir; }
@@ -124,7 +125,7 @@ public static unsafe class Bench
                 }
             }
         }
-        if (!table.TryGetValue(Lumina.Misc.Crc32.Get(path), out var entry) || !File.Exists(entry.Dat)) return null;
+        if (!table.TryGetValue(pathHash ?? Lumina.Misc.Crc32.Get(path), out var entry) || !File.Exists(entry.Dat)) return null;
         return entry;
     }
 
@@ -257,6 +258,35 @@ public static unsafe class Bench
     internal static string ServeFile(string path)
     {
         lock (benchLock) return Serve(path);
+    }
+
+    /// <summary>
+    /// Unpacks a benchmark chara file known only by its index2 path hash (the index has no names; see anim-scan/) to the cache
+    /// and returns its disk path, or null if the benchmark doesn't have it.
+    /// </summary>
+    internal static string ServeHash(uint hash, string extension)
+    {
+        lock (benchLock)
+        {
+            try
+            {
+                var dest = Path.Combine(CacheDir, "showcase", "hash", $"{hash:X8}.{extension}");
+                if (File.Exists(dest)) return dest;
+                // Any chara path: it only picks the index (category 04, ffxiv); the hash does the lookup.
+                var entry = FindBenchFile("chara/x", hash);
+                if (entry == null) return null;
+                using var stream = new SqPackStream(new FileInfo(entry.Value.Dat));
+                var bytes = stream.ReadFile<FileResource>(entry.Value.Offset).Data;
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.WriteAllBytes(dest, bytes);
+                return dest;
+            }
+            catch (Exception e)
+            {
+                PluginLog.Warning($"[Bench] benchmark file {hash:X8}: {e.Message}");
+                return null;
+            }
+        }
     }
 
     static string Serve(string path)
