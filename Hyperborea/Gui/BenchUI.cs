@@ -127,7 +127,7 @@ public static class BenchUI
                 if (!canAudit) ImGui.BeginDisabled();
                 if (ImGui.Button($"{(Showcase.Kind == ShowcaseKind.None ? "Animations" : Showcase.Kind.ToString())} Audit###audit")) Showcase.StartAudit();
                 if (!canAudit) ImGui.EndDisabled();
-                ImGuiEx.Tooltip("Steps through every grid category of the Animations map (about 15 s each) and writes which characters\nfail the checks for a model that won't show to showcase-audit.txt in the plugin's config folder.\nNeeds the Animations map loaded.");
+                ImGuiEx.Tooltip("Checks every character of the loaded showcase map (Animations: each grid category, about 15 s each) and writes\nwhich fail the checks for a model that won't show to showcase-audit.txt in the plugin's config folder,\nwith the files each failing NPC or monster loaded. Needs a showcase map loaded.");
                 if (!Showcase.AuditStatus.IsNullOrEmpty()) ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, Showcase.AuditStatus);
                 var donor = (int)C.BenchDonorTerritory;
                 ImGui.SetNextItemWidth(100);
