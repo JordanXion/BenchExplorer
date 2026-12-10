@@ -123,8 +123,6 @@ public static class BenchUI
             if (ImGui.CollapsingHeader("Debug"))
             {
                 if (ImGui.Checkbox("Log every redirect and disk read", ref C.BenchVerboseLog)) ECommons.Configuration.EzConfig.Save();
-                if (ImGui.Checkbox("Showcase: no weapons", ref C.BenchShowcaseNoWeapons)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("Showcase characters spawn without weapons. A test: if a missing character shows up with this on,\nits weapons are what keep it from showing. Applies when characters spawn (Load, or switching the grid).");
                 var canAudit = Bench.Active && Showcase.Kind != ShowcaseKind.None && !Showcase.AuditRunning;
                 if (!canAudit) ImGui.BeginDisabled();
                 if (ImGui.Button($"{(Showcase.Kind == ShowcaseKind.None ? "Animations" : Showcase.Kind.ToString())} Audit###audit")) Showcase.StartAudit();

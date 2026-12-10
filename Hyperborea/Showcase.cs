@@ -106,12 +106,9 @@ public static unsafe class Showcase
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
                 byId[1059565] = Parse(ShowcaseData.Visna);
-                // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
-                // don't, the new rows or their files are the problem; if these don't play either, the playback is.
                 PlanLimitBreak();
                 var plainVisna = byId[1059565] with { ModelChara = 0 };
-                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
-                    .. ShowcaseData.Timelines.Select(t => limitBreak.TryGetValue(Key(t.Values), out var lb)
+                return [.. ShowcaseData.Timelines.Select(t => limitBreak.TryGetValue(Key(t.Values), out var lb)
                         ? new Entry(plainVisna, $"{Key(t.Values)} = {lb.Shot}", t.Row, Ms: [lb.Ms])
                         : new Entry(byId[t.Actor], Key(t.Values), t.Row))];
         }
@@ -207,7 +204,6 @@ public static unsafe class Showcase
             catch (Exception e) { e.Log(); Status = $"Spawning failed: {e.Message}"; }
             return;
         }
-        if (traceUntil != 0 && Environment.TickCount64 > traceUntil) DumpTrace();
         AuditTick();
         var now = Environment.TickCount64;
         if (loops.Count == 0 || now < nextLoop) return;
@@ -257,10 +253,9 @@ public static unsafe class Showcase
             BuildCategories();
             foreach (var (name, list) in Categories)
                 foreach (var e in list)
-                    if (!e.Name.StartsWith("CONTROL")) browser.Add((name, e));
+                    browser.Add((name, e));
             noAnimations = !PatchTimelines([.. AnimationRows(), .. cutsceneRows]);
             if (!noAnimations) modError = PenumbraLoaded ? AddAnimationMod(cutsceneFiles) : "Penumbra isn't loaded";
-            StartTrace();
             ShowAllEffects();
         }
         // The other maps need the benchmark's resident animations too: without its new weapons' idle animations (w3202/w3252),
@@ -402,7 +397,6 @@ public static unsafe class Showcase
             }
             // A weapon whose model exists nowhere keeps the whole character from being drawn: it's swapped for the lowest body
             // of the same weapon that exists (NPC 1059149's bow w0634 b0001, shipped nowhere: b0002, Vanguard Composite Bow).
-            if (!C.BenchShowcaseNoWeapons)
             {
                 if (ExistingWeapon(l.MainHand) is var main and not 0)
                     dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = new WeaponModelId { Value = main & 0xFFFFFFFFFFFF, Stain0 = l.MainDye, Stain1 = l.MainDye2 };
@@ -434,119 +428,10 @@ public static unsafe class Showcase
         go->EnableDraw();
     }
 
-    static long traceUntil;
     /// <summary>Human bodies (adults, and children where they exist).</summary>
     static readonly string[] Races = ["0101", "0104", "0201", "0204", "0301", "0401", "0501", "0504", "0601", "0604", "0701", "0704", "0801", "0804", "0901", "1001", "1101", "1104", "1201", "1204", "1301", "1304", "1401", "1404", "1501", "1601", "1701", "1801"];
 
-    /// <summary>Records for 20 s which animation files the game checks for and requests (see showcase-debug.txt).</summary>
-    static void StartTrace()
-    {
-        while (BenchLoader.Trace.TryDequeue(out _)) { }
-        BenchLoader.TraceCrc.Clear();
-        foreach (var t in ShowcaseData.Timelines)
-        {
-            var key = Key(t.Values);
-            var parts = key.Split('/');
-            // ws/bt_2km_emp/ws_s14_bm -> a0001/bt_2km_emp/ws/bt_2km_emp/ws_s14_bm.pap; others -> a0001/bt_common/<key>.pap
-            var folder = parts.Length >= 3 && parts[0] == "ws" ? parts[1] : "bt_common";
-            BenchLoader.TraceCrc[BenchLoader.Crc64($"chara/action/{key}.tmb")] = $"chara/action/{key}.tmb";
-            foreach (var r in Races)
-            {
-                var pap = $"chara/human/c{r}/animation/a0001/{folder}/{key}.pap";
-                BenchLoader.TraceCrc[BenchLoader.Crc64(pap)] = pap;
-            }
-        }
-        BenchLoader.TraceFilter = k => k.EndsWith(".pap") || k.EndsWith(".tmb") || k.Contains("_bm");
-        traceUntil = Environment.TickCount64 + 20000;
-        // Penumbra reports every file it resolves for a game object, the inline animation loads included.
-        while (resolved.TryDequeue(out _)) { }
-        try
-        {
-            resolvedEvent ??= Svc.PluginInterface.GetIpcSubscriber<nint, string, string, object>("Penumbra.GameObjectResourcePathResolved");
-            resolvedEvent.Subscribe(OnResolved);
-        }
-        catch (Exception e) { PluginLog.Warning($"[Bench] Penumbra resolve event: {e.Message}"); }
-    }
-
     static Dalamud.Plugin.Ipc.ICallGateSubscriber<nint, string, string, object> resolvedEvent;
-    static readonly System.Collections.Concurrent.ConcurrentQueue<(nint Object, string Game, string Full)> resolved = new();
-
-    static void OnResolved(nint obj, string gamePath, string fullPath)
-    {
-        if (resolved.Count < 50000) resolved.Enqueue((obj, gamePath, fullPath));
-    }
-
-    static void DumpTrace()
-    {
-        traceUntil = 0;
-        BenchLoader.TraceFilter = null;
-        try { resolvedEvent?.Unsubscribe(OnResolved); } catch { }
-        var lines = BenchLoader.Trace.Distinct().ToList();
-        // What Penumbra says the bastion and zephyr characters have loaded (game path <- file), drawn or not.
-        try
-        {
-            if (PenumbraLoaded)
-            {
-                var com = ClientObjectManager.Instance();
-                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("benchm") || n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
-                var indexes = new List<ushort>();
-                foreach (var (idx, _) in picks)
-                {
-                    var go = (GameObjectStruct*)com->GetObjectByIndex(idx);
-                    if (go == null) continue;
-                    indexes.Add(go->ObjectIndex);
-                    var files = resolved.Where(r => r.Object == (nint)go).Select(r => r.Game == r.Full ? $"    {r.Game}" : $"    {r.Game} <- {r.Full}").Distinct().ToList();
-                    lines.Add($"  {files.Count} files Penumbra resolved for it:");
-                    lines.AddRange(files.Where(f => !f.Contains(".tex") && !f.Contains(".mtrl")));
-                    lines.Add($"character {names[idx]}: object {go->ObjectIndex}, draw object {(go->DrawObject == null ? "none" : "yes")}, ready to draw {go->IsReadyToDraw()}");
-                    if (go->DrawObject != null) lines.Add("  " + PoseInfo((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)go->DrawObject));
-                }
-                var result = Svc.PluginInterface.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths.V5")
-                    .InvokeFunc([.. indexes]);
-                for (var i = 0; i < indexes.Count && i < result.Length; i++)
-                {
-                    lines.Add($"--- object {indexes[i]} resources ---");
-                    if (result[i] == null) { lines.Add("  (none)"); continue; }
-                    foreach (var (file, gamePaths) in result[i])
-                        lines.Add($"  {string.Join(", ", gamePaths)} <- {file}");
-                }
-            }
-        }
-        catch (Exception e) { lines.Add($"Penumbra resource query failed: {(e.InnerException ?? e).GetType().Name}: {(e.InnerException ?? e).Message}"); }
-        try
-        {
-            File.AppendAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"),
-                $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines) + "\n");
-        }
-        catch { }
-    }
-
-    /// <summary>Draw object position and visibility, and the skeleton pose: bad (NaN/huge) bones hide the model and its nameplate.</summary>
-    static string PoseInfo(FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase* cb)
-    {
-        var o = &cb->DrawObject;
-        var text = $"draw position {o->Object.Position}, visible {o->IsVisible}";
-        var sk = cb->Skeleton;
-        if (sk == null) return text + ", no skeleton";
-        text += $", {sk->PartialSkeletonCount} partial skeletons";
-        for (var i = 0; i < sk->PartialSkeletonCount && i < 4; i++)
-        {
-            var pose = sk->PartialSkeletons[i].GetHavokPose(0);
-            if (pose == null) { text += $"; [{i}] no pose"; continue; }
-            int bad = 0, zeroScale = 0;
-            var far = 0f;
-            for (var b = 0; b < pose->ModelPose.Length; b++)
-            {
-                var t = pose->ModelPose.Data[b];
-                var v = new Vector3(t.Translation.X, t.Translation.Y, t.Translation.Z);
-                if (float.IsNaN(v.X + v.Y + v.Z) || float.IsInfinity(v.X + v.Y + v.Z)) bad++;
-                else far = Math.Max(far, v.Length());
-                if (Math.Abs(t.Scale.X) < 1e-4f) zeroScale++;
-            }
-            text += $"; [{i}] {pose->ModelPose.Length} bones, {bad} NaN, {zeroScale} zero-scale, farthest {far:0.##}";
-        }
-        return text;
-    }
 
     // The game's "Battle effects: others" setting hides these characters' action effects unless it's "Show all": it's set to that
     // while an animation map is loaded, and restored after (the old value is kept in the config, so a crash doesn't lose it).
@@ -575,7 +460,6 @@ public static unsafe class Showcase
     {
         RestoreEffects();
         RemoveAnimationMod();
-        if (traceUntil != 0) DumpTrace();
         pending = ShowcaseKind.None;
         if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
         loops.Clear();
@@ -622,13 +506,11 @@ public static unsafe class Showcase
         return getColumnStringHook.Original(row, column);
     }
 
-    static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
 
     /// <summary>Writes the rows (the benchmark's new row IDs; the cutscene scene reuses them with its own keys) and serves their keys.</summary>
     static bool PatchTimelines(IReadOnlyList<(uint Row, string Values)> rows)
     {
         if (timelinesFailed) return false;
-        var debug = new StringBuilder();
         try
         {
             if (!BenchModels.Patch()) throw new Exception("sheet byte order unknown");
@@ -658,25 +540,18 @@ public static unsafe class Showcase
                 var back = row->GetColumnString(KeyColumn).Value;
                 var backText = back == null ? null : Marshal.PtrToStringUTF8((nint)back);
                 if (backText != key) failures++;
-                if (t.Row == rows[0].Row) debug.AppendLine($"row {t.Row}: [-16, +64) {Hex(data - 16, 80)}, key reads back as '{backText}'");
             }
-            debug.AppendLine($"{rows.Count - failures} of {rows.Count} keys read back through the game's accessor");
             PluginLog.Information($"[Bench] ActionTimeline: {rows.Count} benchmark rows patched, {failures} keys don't read back");
-            if (failures > 0) timelineError = $"{failures} keys don't read back (see showcase-debug.txt)";
+            if (failures > 0) timelineError = $"{failures} keys don't read back (see the log)";
             return true;
         }
         catch (Exception e)
         {
             timelinesFailed = true;
             timelineError = e.Message;
-            debug.AppendLine($"failed: {e.Message}");
             PluginLog.Error($"[Bench] ActionTimeline patch failed: {e.Message}");
             RestoreTimelines();
             return false;
-        }
-        finally
-        {
-            try { File.WriteAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"), debug.ToString()); } catch { }
         }
     }
 

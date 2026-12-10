@@ -50,6 +50,4 @@ public class Config : IEzConfig
     public string BenchSkipInstanceTypes = "86";
     /// <summary>The game's "Battle effects: others" value while an animation showcase has it on "Show all" (-1: not changed).</summary>
     public int BenchSavedBattleEffectOther = -1;
-    /// <summary>Debug: showcase characters spawn without weapons (to test whether a weapon keeps one from showing).</summary>
-    public bool BenchShowcaseNoWeapons = false;
 }
