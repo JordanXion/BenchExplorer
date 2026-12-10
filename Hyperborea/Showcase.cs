@@ -356,17 +356,26 @@ public static unsafe class Showcase
         PluginLog.Information($"[Bench] showcase {kind} {category}: {count} of {all.Count} spawned");
     }
 
-    /// <summary>Whether a weapon (model id: set, body, variant) has its model and variant file, in retail or the benchmark.</summary>
-    static bool WeaponExists(ulong model)
+    /// <summary>
+    /// The weapon (model id: set, body, variant) if its model exists in retail or the benchmark, else the same weapon's lowest
+    /// body that does (variant 1), else 0. A missing .imc is made up from the weapon whose material the model uses
+    /// (Bench.SharedWeaponImc).
+    /// </summary>
+    static ulong ExistingWeapon(ulong model)
     {
         var id = (ushort)model;
         var body = (ushort)(model >> 16);
-        if (id == 0) return false;
-        var dir = $"chara/weapon/w{id:D4}/obj/body/b{body:D4}";
-        // A missing .imc is made up from the weapon whose material the model uses (Bench.SharedWeaponImc).
-        var ok = Bench.FileAvailable($"{dir}/model/w{id:D4}b{body:D4}.mdl");
-        if (!ok) PluginLog.Information($"[Bench] showcase: weapon w{id:D4} b{body:D4} left off (its model exists nowhere)");
-        return ok;
+        if (id == 0) return 0;
+        static bool Has(ushort id, ushort body) => Bench.FileAvailable($"chara/weapon/w{id:D4}/obj/body/b{body:D4}/model/w{id:D4}b{body:D4}.mdl");
+        if (Has(id, body)) return model;
+        for (ushort b = 1; b < 1000; b++)
+        {
+            if (b == body || !Has(id, b)) continue;
+            PluginLog.Information($"[Bench] showcase: weapon w{id:D4} b{body:D4} exists nowhere, showing b{b:D4} in its place");
+            return id | (ulong)b << 16 | 1ul << 32;
+        }
+        PluginLog.Information($"[Bench] showcase: weapon w{id:D4} b{body:D4} exists nowhere, left off");
+        return 0;
     }
 
     /// <summary>ModelChara 0, or a special human model (type 1, e.g. Visna's 4928): customize data and gear apply.</summary>
@@ -403,13 +412,14 @@ public static unsafe class Showcase
                 var (model, dye, dye2) = l.Gear[s];
                 dd->EquipmentModelIds[s] = new EquipmentModelId { Id = (ushort)model, Variant = (byte)(model >> 16), Stain0 = dye, Stain1 = dye2 };
             }
-            // A weapon whose model exists nowhere keeps the whole character from being drawn (NPC 1059149's w0634 b0001): left off.
+            // A weapon whose model exists nowhere keeps the whole character from being drawn: it's swapped for the lowest body
+            // of the same weapon that exists (NPC 1059149's bow w0634 b0001, shipped nowhere: b0002, Vanguard Composite Bow).
             if (!C.BenchShowcaseNoWeapons)
             {
-                if (WeaponExists(l.MainHand))
-                    dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = new WeaponModelId { Value = l.MainHand & 0xFFFFFFFFFFFF, Stain0 = l.MainDye, Stain1 = l.MainDye2 };
-                if (WeaponExists(l.OffHand))
-                    dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = new WeaponModelId { Value = l.OffHand & 0xFFFFFFFFFFFF, Stain0 = l.OffDye, Stain1 = l.OffDye2 };
+                if (ExistingWeapon(l.MainHand) is var main and not 0)
+                    dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = new WeaponModelId { Value = main & 0xFFFFFFFFFFFF, Stain0 = l.MainDye, Stain1 = l.MainDye2 };
+                if (ExistingWeapon(l.OffHand) is var off and not 0)
+                    dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = new WeaponModelId { Value = off & 0xFFFFFFFFFFFF, Stain0 = l.OffDye, Stain1 = l.OffDye2 };
             }
             dd->GlassesIds[0] = l.Glasses0;
             dd->GlassesIds[1] = l.Glasses1;
