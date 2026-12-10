@@ -79,7 +79,7 @@ public static unsafe class Bench
     }
 
     /// <summary>Whether the game can get this file at all: from retail or from the benchmark packs in use.</summary>
-    static bool FileAvailable(string path)
+    internal static bool FileAvailable(string path)
     {
         if (Svc.Data.FileExists(path)) return true;
         lock (benchLock) return FindBenchFile(path) != null;
