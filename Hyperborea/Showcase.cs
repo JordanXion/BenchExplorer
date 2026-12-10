@@ -55,6 +55,10 @@ public static unsafe class Showcase
         public int I;
         public long Next;
         public uint Current => T[I];
+        /// <summary>Cutscene shots carry the actor's movement around the set (some take it 20+ yalms off): this keeps the body on
+        /// <see cref="Spot"/>.</summary>
+        public bool Recenter;
+        public Vector3 Spot;
     }
 
     static readonly List<ushort> spawned = [];
@@ -171,6 +175,7 @@ public static unsafe class Showcase
             return;
         }
         if (traceUntil != 0 && Environment.TickCount64 > traceUntil) DumpTrace();
+        Recenter();
         var now = Environment.TickCount64;
         if (loops.Count == 0 || now < nextLoop) return;
         nextLoop = now + 250;
@@ -249,7 +254,11 @@ public static unsafe class Showcase
             names[(ushort)idx] = e.Name;
             if (e.Timeline != 0)
             {
-                loops[(ushort)idx] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
+                loops[(ushort)idx] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000])
+                {
+                    Recenter = special == null && (kind == ShowcaseKind.Cutscene || e.Name.Contains(" = b_benchm")),
+                    Spot = pos,
+                };
                 // As Brio's "base override": the timeline becomes the character's base animation, so it keeps playing.
                 chara->SetMode(CharacterModes.AnimLock, 0);
                 chara->Timeline.BaseOverride = (ushort)e.Timeline;
@@ -414,6 +423,35 @@ public static unsafe class Showcase
                 $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines) + "\n");
         }
         catch { }
+    }
+
+    /// <summary>Every frame: moves each recentred character's model so its body's horizontal centre stays on its spot.</summary>
+    static void Recenter()
+    {
+        var com = ClientObjectManager.Instance();
+        foreach (var (idx, loop) in loops)
+        {
+            if (!loop.Recenter) continue;
+            var chara = (Character*)com->GetObjectByIndex(idx);
+            if (chara == null || chara->GameObject.DrawObject == null) continue;
+            var cb = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)chara->GameObject.DrawObject;
+            var sk = cb->Skeleton;
+            if (sk == null || sk->PartialSkeletonCount == 0) continue;
+            var pose = sk->PartialSkeletons[0].GetHavokPose(0);
+            if (pose == null || pose->ModelPose.Length == 0) continue;
+            var sum = Vector3.Zero;
+            var n = 0;
+            for (var b = 0; b < pose->ModelPose.Length; b++)
+            {
+                var t = pose->ModelPose.Data[b].Translation;
+                var v = new Vector3(t.X, 0, t.Z);
+                if (float.IsFinite(v.X) && float.IsFinite(v.Z)) { sum += v; n++; }
+            }
+            if (n == 0) continue;
+            var o = &cb->DrawObject.Object;
+            var off = Vector3.Transform(sum / n * o->Scale.X, o->Rotation);
+            o->Position = loop.Spot - new Vector3(off.X, 0, off.Z) + new Vector3(0, o->Position.Y - loop.Spot.Y, 0);
+        }
     }
 
     /// <summary>Draw object position and visibility, and the skeleton pose: bad (NaN/huge) bones hide the model and its nameplate.</summary>
