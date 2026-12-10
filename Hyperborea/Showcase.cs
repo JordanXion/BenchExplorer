@@ -46,6 +46,7 @@ public static unsafe class Showcase
     static readonly List<ushort> spawned = [];
     static readonly Dictionary<ushort, uint> loops = [];
     static ShowcaseKind pending;
+    static bool loggedState;
     static long pendingSince;
     static long nextLoop;
 
@@ -74,12 +75,26 @@ public static unsafe class Showcase
                 var byId = npcs.ToDictionary(x => x.Id);
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
-                return ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row)).ToList();
+                // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
+                // don't, the new rows or their files are the problem; if these don't play either, the playback is.
+                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
+                    .. ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row))];
         }
         return [];
     }
 
     static string Key(string values) => values.Split(',')[6];
+
+    /// <summary>A timeline's key as the game reads it from its own copy of the sheet.</summary>
+    static string ClientKey(uint rowId)
+    {
+        var exd = Framework.Instance()->ExdModule;
+        var sheet = exd->GetSheetByName("ActionTimeline");
+        var row = sheet == null ? null : exd->GetRowBySheetAndRowId(sheet, rowId);
+        if (row == null || row->Data == null) return "(no row)";
+        var p = row->GetColumnString(KeyColumn).Value;
+        return p == null ? "(null)" : Marshal.PtrToStringUTF8((nint)p);
+    }
 
     static string ModelName(int modelChara)
     {
@@ -91,6 +106,7 @@ public static unsafe class Showcase
     /// <summary>Called by <see cref="Bench.Load"/> after the zone load was started: spawns once the zone is up.</summary>
     public static void Begin(ShowcaseKind kind)
     {
+        loggedState = false;
         Despawn();
         Kind = kind;
         pending = kind;
@@ -120,12 +136,20 @@ public static unsafe class Showcase
             var chara = (Character*)com->GetObjectByIndex(idx);
             if (chara == null || chara->GameObject.DrawObject == null) continue;
             drawn++;
+            if (chara->Mode != CharacterModes.AnimLock) chara->SetMode(CharacterModes.AnimLock, 0);
+            if (chara->Timeline.BaseOverride != timeline) chara->Timeline.BaseOverride = (ushort)timeline;
             var seq = &chara->Timeline.TimelineSequencer;
             var active = false;
             foreach (var id in seq->TimelineIds) if (id == timeline) active = true;
             if (active) playing++;
-            else seq->PlayTimeline((ushort)timeline);
+            seq->PlayTimeline((ushort)timeline);
+            if (!loggedState && drawn <= 4)
+            {
+                PluginLog.Information($"[Bench] showcase anim {timeline}: mode {chara->Mode}, base override {chara->Timeline.BaseOverride}, " +
+                    $"slots [{string.Join(",", seq->TimelineIds.ToArray())}], key '{ClientKey(timeline)}'");
+            }
         }
+        loggedState |= drawn > 0;
         if (Kind == ShowcaseKind.Animations && timelineError == null) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs.";
     }
 
@@ -134,11 +158,12 @@ public static unsafe class Showcase
         var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
         if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
         var all = Entries(kind);
-        // Huge ones stand on their own, north of (behind) the grid: distance behind, west, up, and turn (counter-clockwise).
-        (float Back, float West, float Up, float Turn)? Special(Entry e) => kind switch
+        // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
+        // northwards) and turn (0 faces south, PI/2 east).
+        (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) => kind switch
         {
-            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (2000, 2000, 1000, MathF.PI / 2),
-            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (20, 0, 0, 0),
+            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (new(-2500, 500, 0), false, MathF.PI / 2),
+            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (new(0, 0, -20), true, 0),
             _ => null,
         };
         var entries = all.Where(e => Special(e) == null).ToList();
@@ -160,8 +185,8 @@ public static unsafe class Showcase
             spawned.Add((ushort)idx);
             count++;
             var special = Special(e);
-            var pos = special is var (back, west, up, _)
-                ? new Vector3(Center.X - west, Center.Y + up, Center.Z - depth / 2 - back)
+            var pos = special is var (offset, behind, _)
+                ? Center + offset - (behind ? new Vector3(0, 0, depth / 2) : Vector3.Zero)
                 : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
             Setup(chara, e, pos, kind == ShowcaseKind.Animations, special?.Turn ?? 0);
             if (e.Timeline != 0)
