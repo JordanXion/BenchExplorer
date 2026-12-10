@@ -398,7 +398,15 @@ public static unsafe class Showcase
         }
         else if (Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)l.ModelChara) is { Type: 2 } demi)
         {
-            for (var s = 0; s < 5; s++) dd->EquipmentModelIds[s] = new EquipmentModelId { Id = demi.Base, Variant = demi.Variant };
+            // Its own gear if the NPC data has any (NPC 1059768, d1006: a body piece only), else the row's parts in every slot.
+            if (l.Gear.Any(g => g.Model != 0))
+                for (var s = 0; s < 10; s++)
+                {
+                    var (model, dye, dye2) = l.Gear[s];
+                    dd->EquipmentModelIds[s] = new EquipmentModelId { Id = (ushort)model, Variant = (byte)(model >> 16), Stain0 = dye, Stain1 = dye2 };
+                }
+            else
+                for (var s = 0; s < 5; s++) dd->EquipmentModelIds[s] = new EquipmentModelId { Id = demi.Base, Variant = demi.Variant };
         }
         if (l.Scale > 0 && l.Scale != 1) go->Scale = l.Scale;
         go->SetPosition(pos.X, pos.Y, pos.Z);
