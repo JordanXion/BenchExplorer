@@ -34,8 +34,6 @@ public static unsafe class Showcase
     /// <summary>Grid centre; the player stands south of it, facing north.</summary>
     public static readonly Vector3 Center = new(291, 205.5f, 371);
     public static readonly Vector3 PlayerSpawn = new(285, 205.5f, 445);
-    /// <summary>How far behind (north of) the monster grid, and how far up, the giant (m1006) stands.</summary>
-    const float GiantDistance = 100, GiantHeight = 100;
     /// <summary>Clear Skies, 13:00 Eorzea time.</summary>
     const byte Weather = 1;
     const int Hour = 13;
@@ -93,7 +91,9 @@ public static unsafe class Showcase
             case ShowcaseKind.Npcs:
                 return npcs.Select(x => new Entry(x, $"NPC {x.Id}", 0)).ToList();
             case ShowcaseKind.Monsters:
-                return BenchModels.Models.Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)).ToList();
+                // m1006 (the giant) too, if the benchmark rows went in: it stands on its own, as on every map (SpawnGrid).
+                return BenchModels.Models.Append(BenchModels.Patched ? BenchModels.Giant : -1).Where(m => m >= 0).Distinct()
+                    .Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)).ToList();
         }
         return [];
     }
@@ -303,7 +303,7 @@ public static unsafe class Showcase
         // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
         // northwards) and turn (0 faces south, PI/2 east).
         (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) =>
-            e.Look.ModelChara == BenchModels.Giant && kind != ShowcaseKind.Monsters ? (new(-2500, 500, 0), false, MathF.PI / 2)
+            e.Look.ModelChara == BenchModels.Giant ? (new(-2500, 500, 0), false, MathF.PI / 2)
             : e.Name == "mon_sp/m7102/mon_sp006_bm" ? (new(0, 0, -20), true, 0)
             : null;
         var entries = all.Where(e => Special(e) == null).ToList();
@@ -336,18 +336,6 @@ public static unsafe class Showcase
                 // As Brio's "base override": the timeline becomes the character's base animation, so it keeps playing.
                 chara->SetMode(CharacterModes.AnimLock, 0);
                 chara->Timeline.BaseOverride = (ushort)e.Timeline;
-            }
-        }
-        if (kind == ShowcaseKind.Monsters && BenchModels.Patched)
-        {
-            // m1006 is a giant: on its own, well behind the grid.
-            var idx = com->CreateBattleCharacter();
-            var chara = idx == 0xFFFFFFFF ? null : (Character*)com->GetObjectByIndex((ushort)idx);
-            if (chara != null)
-            {
-                spawned.Add((ushort)idx);
-                var giant = new Look(0, BenchModels.Giant, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0);
-                Setup(chara, new Entry(giant, ModelName(BenchModels.Giant), 0), new Vector3(Center.X, Center.Y + GiantHeight, Center.Z - depth / 2 - GiantDistance), false);
             }
         }
         nextLoop = Environment.TickCount64 + 2000;
