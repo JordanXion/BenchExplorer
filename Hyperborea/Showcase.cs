@@ -47,7 +47,7 @@ public static unsafe class Showcase
         ulong OffHand, byte OffDye, byte OffDye2, (uint Model, byte Dye, byte Dye2)[] Gear, ushort Glasses0, ushort Glasses1);
 
     /// <summary>A character and the timeline it loops; with <paramref name="Timelines"/>, it cycles through those instead, each for its Ms.</summary>
-    record Entry(Look Look, string Name, uint Timeline, uint[] Timelines = null, int[] Ms = null);
+    record Entry(Look Look, string Name, uint Timeline, uint[] Timelines = null, int[] Ms = null, bool Drawn = false);
 
     /// <summary>What a character loops: timeline <c>T[I]</c>, replayed (or, with several, the next one played) every <c>Ms[I]</c> ms.</summary>
     class Loop(uint[] t, int[] ms)
@@ -320,7 +320,7 @@ public static unsafe class Showcase
             var pos = special is var (offset, behind, _)
                 ? Center + offset - (behind ? new Vector3(0, 0, depth / 2) : Vector3.Zero)
                 : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
-            Setup(chara, e, pos, category == JobActions, special?.Turn ?? 0);
+            Setup(chara, e, pos, category == JobActions || e.Drawn, special?.Turn ?? 0);
             names[(ushort)idx] = e.Name;
             if (e.Timeline != 0 && !noAnimations)
             {
@@ -934,6 +934,50 @@ public static unsafe class Showcase
     /// </summary>
     static Queue<uint> freeRows = new();
 
+    /// <summary>Job folder (as in timeline keys) -> ClassJob abbreviation, for the jobs without a benchmark character.</summary>
+    static readonly Dictionary<string, string> JobAbbreviations = new()
+    {
+        ["2ax_warrior"] = "WAR", ["2bw_bard"] = "BRD", ["2gb_bgb"] = "GNB", ["2gl_astro"] = "AST", ["2gn_machin"] = "MCH",
+        ["2kt_samrai"] = "SAM", ["2rp_redmage"] = "RDM", ["2sw_dark"] = "DRK", ["bld_blademaster"] = "VPR", ["brs_pictomancer"] = "PCT",
+        ["chk_rdc"] = "DNC", ["clw_monk"] = "MNK", ["cnj_white"] = "WHM", ["dgr_ninja"] = "NIN", ["swd_knight"] = "PLD",
+        ["swl_summon"] = "SMN", ["swl_summon_sch"] = "SCH", ["thm_black"] = "BLM", ["2ff_sage"] = "SGE", ["2km_reaper"] = "RPR",
+        ["2sp_dragoon"] = "DRG",
+    };
+
+    /// <summary>
+    /// Someone of the job (folder <paramref name="job"/>), weapon in hand: the benchmark's character of that job if it has one
+    /// (zephyr: Visna as a plain human), else the reaper stand-in holding the job's newest retail weapon. Null for no job.
+    /// </summary>
+    static Look JobLook(string job, List<Look> npcs)
+    {
+        if (string.IsNullOrEmpty(job) || job == "pvp_common") return null;
+        if (jobLooks.TryGetValue(job, out var known)) return known;
+        return jobLooks[job] = FindJobLook(job, npcs);
+    }
+
+    static readonly Dictionary<string, Look> jobLooks = [];
+
+    static Look FindJobLook(string job, List<Look> npcs)
+    {
+        if (job == "2cb_zephyr") return Parse(ShowcaseData.Visna) with { ModelChara = 0 };
+        var actor = ShowcaseData.Timelines.Where(t => Key(t.Values).Contains($"/{job}/")).Select(t => t.Actor).FirstOrDefault();
+        if (actor == 1059570) return Parse(ShowcaseData.Reaper);
+        if (actor != 0 && npcs.FirstOrDefault(n => n.Id == actor) is { } npc) return npc;
+        if (!JobAbbreviations.TryGetValue(job, out var abbreviation)) return null;
+        var classJob = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().FirstOrDefault(c => c.Abbreviation.ExtractText() == abbreviation);
+        if (classJob.RowId == 0) return null;
+        var weapon = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>()
+            .Where(i => i.ClassJobUse.RowId == classJob.RowId && i.ModelMain != 0 && i.EquipSlotCategory.Value.MainHand != 0)
+            .OrderByDescending(i => i.LevelItem.RowId).FirstOrDefault();
+        if (weapon.RowId == 0) return null;
+        // Shields and the like come with the weapon's job, as their own item: the newest offhand the job can use.
+        var offhand = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>()
+            .Where(i => i.ModelMain != 0 && i.EquipSlotCategory.Value.OffHand != 0 && i.EquipSlotCategory.Value.MainHand == 0
+                && i.ClassJobCategory.Value.Name.ExtractText().Split(' ').Contains(abbreviation))
+            .OrderByDescending(i => i.LevelItem.RowId).FirstOrDefault();
+        return Parse(ShowcaseData.Reaper) with { MainHand = weapon.ModelMain, MainDye = 0, MainDye2 = 0, OffHand = offhand.RowId != 0 ? offhand.ModelMain : weapon.ModelSub, OffDye = 0, OffDye2 = 0 };
+    }
+
     static Queue<uint> FreeRows() => new(Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ActionTimeline>()
         .Where(r => r.RowId >= 20000 && r.Key.ExtractText().Length == 0).Select(r => r.RowId));
 
@@ -955,6 +999,8 @@ public static unsafe class Showcase
             var cycle = new List<(uint Row, int Ms)>();
             var model = group.First().Model;
             var folder = model[0] switch { 'm' => "monster", 'd' => "demihuman", _ => "human" };
+            var jobLook = folder == "human" ? JobLook(group.First().Job, npcs) : null;
+            var look = jobLook ?? LookFor(folder, model, npcs);
             foreach (var a in group)
             {
                 if (freeRows.Count == 0) break;
@@ -978,13 +1024,18 @@ public static unsafe class Showcase
                 }
                 cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
                 cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = pap.Disk;
+                // A job's character may have another body: the game would take c0101's for a body without one, but these
+                // only reach the game through Penumbra, so each body gets it.
+                if (jobLook != null)
+                    foreach (var r in Races)
+                        cutsceneFiles.TryAdd($"chara/human/c{r}/animation/a0001/bt_common/{key}.pap", pap.Disk);
                 var ms = anim.Frames * 1000 / 30 * (a.Name.EndsWith("lp") ? 2 : 1) + 1000; // loops twice, then a second's pause
                 cycle.Add((row, ms));
             }
             if (cycle.Count == 0) continue;
             var name = group.Count() == 1 ? group.First().Name : string.Join(" > ", group.Select(a => a.Name));
             if (name.Length > 60) name = $"{group.Key.Split(' ')[0]} ({group.Count()} in turn)";
-            entries.Add(new Entry(LookFor(folder, model, npcs), name, cycle[0].Row, [.. cycle.Select(x => x.Row)], [.. cycle.Select(x => x.Ms)]));
+            entries.Add(new Entry(look, name, cycle[0].Row, [.. cycle.Select(x => x.Row)], [.. cycle.Select(x => x.Ms)], jobLook != null));
         }
         return entries;
     }
@@ -1021,7 +1072,7 @@ public static unsafe class Showcase
         var r = me->Rotation;
         var giant = e.Look.ModelChara == BenchModels.Giant;
         var pos = giant ? Center + new Vector3(-2500, 500, 0) : (Vector3)me->Position + new Vector3(MathF.Sin(r), 0, MathF.Cos(r)) * 5;
-        Setup(chara, e, pos, browser[browserIndex].Source == JobActions, giant ? MathF.PI / 2 : r + MathF.PI);
+        Setup(chara, e, pos, browser[browserIndex].Source == JobActions || e.Drawn, giant ? MathF.PI / 2 : r + MathF.PI);
         names[slot] = e.Name;
         loops[slot] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
         chara->SetMode(CharacterModes.AnimLock, 0);
