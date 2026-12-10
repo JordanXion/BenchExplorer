@@ -15,16 +15,16 @@ using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.Object
 
 namespace Hyperborea;
 
-public enum ShowcaseKind { None, Npcs, Monsters, Animations, Cutscene, NewAnimations }
+public enum ShowcaseKind { None, Npcs, Monsters, Animations }
 
 /// <summary>
 /// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in a retail zone, with clear weather at 13:00:
 /// - NPCs: the 163 ENpcBase rows only the benchmark has (looks and gear from its sheets; names aren't in the data);
 /// - Monsters: <see cref="BenchModels.Models"/>;
-/// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job;
-/// - Cutscene: the body animations of the benchmark's cutscenes, each looping on a character of its body type;
-/// - NewAnimations: the benchmark's other new body animations (<see cref="ShowcaseData.NewAnimations"/>).
-/// The animation maps also have a browser: every animation of the three, one at a time, on a character in front of the player.
+/// - Animations: every new animation, in categories (<see cref="Categories"/>), one category's grid at a time (switched in the
+///   window without reloading): the 60 new ActionTimeline rows, each looping on the benchmark character of that job; the body
+///   animations of the benchmark's cutscenes; and the other new body animations (<see cref="ShowcaseData.NewAnimations"/>).
+///   A browser plays any of them, one at a time, on a character in front of the player.
 /// Benchmark files retail lacks are served while a showcase is loaded, like for the benchmark maps.
 /// </summary>
 public static unsafe class Showcase
@@ -80,7 +80,7 @@ public static unsafe class Showcase
     }
 
     /// <summary>The scenes that play animations: they need Penumbra (see <see cref="AddAnimationMod"/>).</summary>
-    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations or ShowcaseKind.Cutscene or ShowcaseKind.NewAnimations;
+    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations;
 
     static List<Entry> Entries(ShowcaseKind kind)
     {
@@ -91,7 +91,14 @@ public static unsafe class Showcase
                 return npcs.Select(x => new Entry(x, $"NPC {x.Id}", 0)).ToList();
             case ShowcaseKind.Monsters:
                 return BenchModels.Models.Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)).ToList();
-            case ShowcaseKind.Animations:
+        }
+        return [];
+    }
+
+    /// <summary>The 60 new ActionTimeline rows on the benchmark characters of their jobs (two retail controls first).</summary>
+    static List<Entry> ActionEntries(List<Look> npcs)
+    {
+        {
                 var byId = npcs.ToDictionary(x => x.Id);
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
@@ -104,12 +111,35 @@ public static unsafe class Showcase
                     .. ShowcaseData.Timelines.Select(t => limitBreak.TryGetValue(Key(t.Values), out var lb)
                         ? new Entry(plainVisna, $"{Key(t.Values)} = {lb.Shot}", t.Row, Ms: [lb.Ms])
                         : new Entry(byId[t.Actor], Key(t.Values), t.Row))];
-            case ShowcaseKind.Cutscene:
-                return CutsceneEntries(npcs);
-            case ShowcaseKind.NewAnimations:
-                return NewEntries(npcs);
         }
-        return [];
+    }
+
+    /// <summary>The animation map's categories, each a grid of its own; "Job actions" first.</summary>
+    static readonly List<(string Name, List<Entry> Entries)> Categories = [];
+    const string JobActions = "Job actions";
+    public static int Category { get; private set; }
+
+    /// <summary>Category of a new animation (by its name; sets by their first one's).</summary>
+    static string CategoryOf(string name)
+    {
+        string[] abilities = ["cbbm_abl", "cbbm_mgc", "cbbm_ws", "cbbm_pvp", "cbbp_", "cbnm_mgc"];
+        if (name.StartsWith("cbem_") || name.StartsWith("cbep_")) return "Emotes";
+        if (abilities.Any(name.StartsWith)) return "Abilities & spells";
+        if (name.StartsWith("cbbm_human_sp") || name.StartsWith("cbbm_pc_cnt")
+            || name.StartsWith("cbfm_") && !name.StartsWith("cbfm_cut_pc") && !name.StartsWith("cbfm_move") && !name.StartsWith("cbfm_swo"))
+            return "NPC poses & idles";
+        return "Other";
+    }
+
+    /// <summary>Fills <see cref="Categories"/> (and the rows and files of the animations that get keys of their own).</summary>
+    static void BuildCategories()
+    {
+        var npcs = ShowcaseData.Npcs.Select(Parse).ToList();
+        Categories.Clear();
+        Categories.Add((JobActions, ActionEntries(npcs)));
+        Categories.Add(("Cutscenes", CutsceneEntries(npcs)));
+        foreach (var g in NewEntries(npcs).GroupBy(e => CategoryOf(e.Name)).OrderBy(g => g.Key == "Other" ? 1 : 0))
+            Categories.Add((g.Key, g.ToList()));
     }
 
     static string Key(string values) => values.Split(',')[6];
@@ -213,42 +243,68 @@ public static unsafe class Showcase
         cutsceneRows.Clear();
         cutsceneFiles.Clear();
         browser.Clear();
-        List<Entry> all;
-        IReadOnlyList<(uint Row, string Values)> rowValues = [];
-        if (NeedsPenumbra(kind))
-        {
-            // All three animation maps' animations are set up on each, for the browser; the grid shows this map's.
-            freeRows = FreeRows();
-            var catalog = new Dictionary<ShowcaseKind, List<Entry>>();
-            foreach (var k in new[] { ShowcaseKind.Animations, ShowcaseKind.Cutscene, ShowcaseKind.NewAnimations })
-                catalog[k] = Entries(k); // the cutscene and new animations also fill their rows and files
-            all = catalog[kind];
-            rowValues = [.. AnimationRows(), .. cutsceneRows];
-            foreach (var (k, list) in catalog)
-                foreach (var e in list)
-                    if (!e.Name.StartsWith("CONTROL")) browser.Add((k switch { ShowcaseKind.Animations => "action", ShowcaseKind.Cutscene => "cutscene", _ => "new" }, e));
-        }
-        else all = Entries(kind);
-        var noAnimations = NeedsPenumbra(kind) && !PatchTimelines(rowValues);
+        Categories.Clear();
+        noAnimations = false;
         string modError = null;
-        if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(cutsceneFiles) : "Penumbra isn't loaded";
+        if (kind == ShowcaseKind.Animations)
+        {
+            // Everything is set up now (rows, files), so grids and the browser switch without a reload.
+            freeRows = FreeRows();
+            BuildCategories();
+            foreach (var (name, list) in Categories)
+                foreach (var e in list)
+                    if (!e.Name.StartsWith("CONTROL")) browser.Add((name, e));
+            noAnimations = !PatchTimelines([.. AnimationRows(), .. cutsceneRows]);
+            if (!noAnimations) modError = PenumbraLoaded ? AddAnimationMod(cutsceneFiles) : "Penumbra isn't loaded";
+            StartTrace();
+            ShowAllEffects();
+        }
+        Category = 0;
+        SpawnGrid(kind == ShowcaseKind.Animations ? Categories[0].Entries : Entries(kind), kind, kind == ShowcaseKind.Animations ? JobActions : null);
+        // Stand south of the grid, facing it (north).
+        Player.GameObject->SetPosition(PlayerSpawn.X, PlayerSpawn.Y, PlayerSpawn.Z);
+        Player.GameObject->SetRotation(MathF.PI);
+        var env = FFXIVClientStructs.FFXIV.Client.Graphics.Environment.EnvManager.Instance();
+        if (env != null) { env->ActiveWeather = Weather; env->TransitionTime = 0.5f; }
+        var time = &Framework.Instance()->ClientTime;
+        time->EorzeaTimeOverride = Hour * 3600;
+        time->IsEorzeaTimeOverridden = true;
+        if (modError != null) timelineError = modError;
+    }
+
+    static bool noAnimations;
+
+    /// <summary>Swaps the animation map's grid for category <paramref name="c"/> (the browser's character stays).</summary>
+    public static void ShowCategory(int c)
+    {
+        if (Kind != ShowcaseKind.Animations || c < 0 || c >= Categories.Count) return;
+        var com = ClientObjectManager.Instance();
+        foreach (var idx in spawned.Where(i => i != browserSlot).ToList())
+        {
+            if (com->GetObjectByIndex(idx) != null) com->DeleteObjectByIndex(idx, 0);
+            spawned.Remove(idx);
+            loops.Remove(idx);
+            names.Remove(idx);
+        }
+        Category = c;
+        SpawnGrid(Categories[c].Entries, Kind, Categories[c].Name);
+    }
+
+    static void SpawnGrid(List<Entry> all, ShowcaseKind kind, string category)
+    {
         // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
         // northwards) and turn (0 faces south, PI/2 east).
-        (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) => kind switch
-        {
-            ShowcaseKind.Npcs or ShowcaseKind.Cutscene when e.Look.ModelChara == BenchModels.Giant => (new(-2500, 500, 0), false, MathF.PI / 2),
-            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (new(0, 0, -20), true, 0),
-            _ => null,
-        };
+        (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) =>
+            e.Look.ModelChara == BenchModels.Giant && kind != ShowcaseKind.Monsters ? (new(-2500, 500, 0), false, MathF.PI / 2)
+            : e.Name == "mon_sp/m7102/mon_sp006_bm" ? (new(0, 0, -20), true, 0)
+            : null;
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
-        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations or ShowcaseKind.Cutscene or ShowcaseKind.NewAnimations => 14f, _ => 10f };
-        var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (NeedsPenumbra(kind) ? 1.5 : 1)));
+        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations => 14f, _ => 10f };
+        var columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(entries.Count * (NeedsPenumbra(kind) ? 1.5 : 1))));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
-        if (NeedsPenumbra(kind)) StartTrace();
-        if (NeedsPenumbra(kind)) ShowAllEffects();
         var com = ClientObjectManager.Instance();
         var count = 0;
         for (var i = 0; i < entries.Count + specials.Count; i++)
@@ -264,9 +320,9 @@ public static unsafe class Showcase
             var pos = special is var (offset, behind, _)
                 ? Center + offset - (behind ? new Vector3(0, 0, depth / 2) : Vector3.Zero)
                 : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
-            Setup(chara, e, pos, kind == ShowcaseKind.Animations, special?.Turn ?? 0);
+            Setup(chara, e, pos, category == JobActions, special?.Turn ?? 0);
             names[(ushort)idx] = e.Name;
-            if (e.Timeline != 0)
+            if (e.Timeline != 0 && !noAnimations)
             {
                 loops[(ushort)idx] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
                 // As Brio's "base override": the timeline becomes the character's base animation, so it keeps playing.
@@ -286,19 +342,10 @@ public static unsafe class Showcase
                 Setup(chara, new Entry(giant, ModelName(BenchModels.Giant), 0), new Vector3(Center.X, Center.Y + GiantHeight, Center.Z - depth / 2 - GiantDistance), false);
             }
         }
-        // Stand south of the grid, facing it (north).
-        Player.GameObject->SetPosition(PlayerSpawn.X, PlayerSpawn.Y, PlayerSpawn.Z);
-        Player.GameObject->SetRotation(MathF.PI);
-        var env = FFXIVClientStructs.FFXIV.Client.Graphics.Environment.EnvManager.Instance();
-        if (env != null) { env->ActiveWeather = Weather; env->TransitionTime = 0.5f; }
-        var time = &Framework.Instance()->ClientTime;
-        time->EorzeaTimeOverride = Hour * 3600;
-        time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
-        if (count == all.Count) Status = $"{count} {kind switch { ShowcaseKind.Cutscene => "cutscene characters", ShowcaseKind.NewAnimations => "characters", _ => kind.ToString().ToLowerInvariant() }} spawned.";
-        if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
-        else if (modError != null) timelineError = modError;
-        PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
+        if (count == all.Count) Status = $"{count} {category?.ToLowerInvariant() ?? kind.ToString().ToLowerInvariant()} spawned.";
+        if (noAnimations) Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}";
+        PluginLog.Information($"[Bench] showcase {kind} {category}: {count} of {all.Count} spawned");
     }
 
     /// <summary>ModelChara 0, or a special human model (type 1, e.g. Visna's 4928): customize data and gear apply.</summary>
@@ -402,7 +449,7 @@ public static unsafe class Showcase
             if (PenumbraLoaded)
             {
                 var com = ClientObjectManager.Instance();
-                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (Kind == ShowcaseKind.Cutscene || n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
+                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("benchm") || n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
                 var indexes = new List<ushort>();
                 foreach (var (idx, _) in picks)
                 {
@@ -974,17 +1021,24 @@ public static unsafe class Showcase
         var r = me->Rotation;
         var giant = e.Look.ModelChara == BenchModels.Giant;
         var pos = giant ? Center + new Vector3(-2500, 500, 0) : (Vector3)me->Position + new Vector3(MathF.Sin(r), 0, MathF.Cos(r)) * 5;
-        Setup(chara, e, pos, browser[browserIndex].Source == "action", giant ? MathF.PI / 2 : r + MathF.PI);
+        Setup(chara, e, pos, browser[browserIndex].Source == JobActions, giant ? MathF.PI / 2 : r + MathF.PI);
         names[slot] = e.Name;
         loops[slot] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
         chara->SetMode(CharacterModes.AnimLock, 0);
         chara->Timeline.BaseOverride = (ushort)(e.Timelines?[0] ?? e.Timeline);
     }
 
-    /// <summary>The browser's controls (in the benchmark window, while an animation map is loaded).</summary>
-    public static void DrawBrowser()
+    /// <summary>The animation map's controls (in the benchmark window): the grid's category and the browser.</summary>
+    public static void DrawAnimationControls()
     {
-        if (!NeedsPenumbra(Kind) || browser.Count == 0) return;
+        if (Kind != ShowcaseKind.Animations || browser.Count == 0) return;
+        ImGui.SetNextItemWidth(300);
+        if (ImGui.BeginCombo("Grid", $"{Categories[Category].Name} ({Categories[Category].Entries.Count})"))
+        {
+            for (var c = 0; c < Categories.Count; c++)
+                if (ImGui.Selectable($"{Categories[c].Name} ({Categories[c].Entries.Count})", c == Category)) ShowCategory(c);
+            ImGui.EndCombo();
+        }
         ImGui.TextUnformatted($"Browser ({browser.Count} animations)");
         if (ImGui.ArrowButton("##prev", ImGuiDir.Left)) BrowserShow(browserIndex - 1);
         ImGui.SameLine();

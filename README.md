@@ -25,15 +25,15 @@ The benchmark doesn't include most NPC/enemy data, most appearances are placehol
 The "Overlay" section draws the map's areas from its layout data: FATE zones, hunt, gimmick and gathering spawn areas,
 quest areas and more
 
-Five "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill an open spot with grids of what the benchmark
-ships: its 163 new NPCs (looks and gear from its sheets), its monster models, and its 60 new animations, each looping on the
-benchmark character of that job (the new zephyr and bastion jobs included). The player character's look isn't in the data,
-so its reaper animations play on Hildibrand in the benchmark player's outfit. A fourth grid plays the body animations of the
-benchmark's cutscenes, each on a character of its body type (cutscene animations move in the cutscene's space, so some drift
-off their spot). A fifth plays the rest of the benchmark's new body animations: 250 that no retail animation file has,
-found by scanning the benchmark's files by content (its index has no file names), start/loop/end sets on one character.
-Each animation map also has a browser in the plugin window: every animation of the three, one at a time on a character in
-front of you, picked from a searchable list or stepped through with the arrows. The animation grids need Penumbra (the benchmark's body animations are handed to it as a temporary mod while
+Three "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill an open spot with grids of what the benchmark
+ships: its 163 new NPCs (looks and gear from its sheets), its monster models, and its new animations. The animation map
+shows one category at a time, picked in the plugin window without a reload: the 60 new job actions (each on the benchmark
+character of that job; the player character's look isn't in the data, so its reaper animations play on Hildibrand in the
+benchmark player's outfit), the body animations of the benchmark's cutscenes (each on a character of its body type; they move
+in the cutscene's space, so some drift off their spot), and 250 more new body animations no retail animation file has (found by
+scanning the benchmark's files by content, as its index has no file names), split into abilities & spells, emotes, NPC poses
+& idles and other. A browser in the same window plays any of them on a character in front of you, picked from a searchable
+list or stepped through with the arrows. The animation grids need Penumbra (the benchmark's body animations are handed to it as a temporary mod while
 a grid is loaded).
 
 Based on Hyperborea.
