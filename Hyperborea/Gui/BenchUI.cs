@@ -58,6 +58,26 @@ public static class BenchUI
             ImGui.SameLine();
             if (ImGuiEx.IconButton(FontAwesomeIcon.Cog)) P.SettingsWindow.IsOpen = true;
 
+            if (ImGui.CollapsingHeader("NPCs and mobs"))
+            {
+                if (ImGui.Checkbox("Varied NPC placeholders", ref C.BenchVariedNpcs)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Each unknown NPC shows a story character chosen from its ID (the same ID always gets the same one).\nThe most common NPC on a map, and every NPC when this is off, uses the placeholder NPC set under Debug.\nApplies on next Load.");
+                if (ImGui.Checkbox("Show mobs on debug maps", ref C.BenchMobPlaceholders)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("The debug maps still have their mob placements. Each mob type is shown as its own monster species.\nOff: mobs are removed. Applies on next Load.");
+                ImGui.Indent();
+                if (ImGui.Checkbox("Mob names", ref C.BenchMobNames)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Real nameplates on the mobs, coloured like passive enemies, e.g. \"Enemy 20177\" or \"FATE Enemy 20687\".\nThe number is the benchmark mob (BNpcBase) ID; the benchmark has no names for them.");
+                ImGui.Unindent();
+                if (ImGui.Checkbox("NPC IDs as names", ref C.BenchNpcIdNames)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Names benchmark NPCs \"NPC 1060913\" (their benchmark NPC ID) instead of the placeholder character's name.");
+                ImGui.SetNextItemWidth(160);
+                if (ImGui.Combo("Quest markers", ref C.BenchQuestMarkers, ["Off", "All quest NPCs", "One per quest"])) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("The game's quest marker above NPCs placed in quest layers (QST_*).\nThe benchmark has no quest data, so which NPC gives a quest is unknown: \"One per quest\" marks the first NPC of each layer.\nMain vs side marker is guessed from the layer name.");
+                ImGui.Indent();
+                if (ImGui.Checkbox("Quest names as titles", ref C.BenchQuestTitles)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Shows the quest layer name under the NPC's name, e.g. <Quest EveRmc105>.");
+                ImGui.Unindent();
+            }
             if (ImGui.CollapsingHeader("Debug"))
             {
                 if (ImGui.Checkbox("Log every redirect and disk read", ref C.BenchVerboseLog)) ECommons.Configuration.EzConfig.Save();
@@ -80,6 +100,12 @@ public static class BenchUI
                     C.BenchPlaceholderNpc = (uint)npc;
                     ECommons.Configuration.EzConfig.Save();
                 }
+                ImGui.SetNextItemWidth(100);
+                var iconMain = (int)C.BenchQuestIconMain;
+                if (ImGui.InputInt("Main quest marker icon", ref iconMain) && iconMain > 0) { C.BenchQuestIconMain = (uint)iconMain; ECommons.Configuration.EzConfig.Save(); }
+                ImGui.SetNextItemWidth(100);
+                var iconSide = (int)C.BenchQuestIconSide;
+                if (ImGui.InputInt("Side quest marker icon", ref iconSide) && iconSide > 0) { C.BenchQuestIconSide = (uint)iconSide; ECommons.Configuration.EzConfig.Save(); }
                 ImGui.SetNextItemWidth(260);
                 if (ImGui.InputText("Skip layout types", ref C.BenchSkipInstanceTypes, 200)) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("Comma-separated layout instance types removed from the maps. 86 (water volumes) crashes the game with benchmark data. Applies on next Load.");

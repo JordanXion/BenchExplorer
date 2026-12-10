@@ -83,6 +83,7 @@ public unsafe class Hyperborea : IDalamudPlugin
             Utils.LoadBuiltInZoneData();
             new EzFrameworkUpdate(Tick);
             Overlay = new();
+            Nameplates.Init();
             FestivalDatas = EzConfig.DefaultSerializationFactory.Deserialize<List<FestivalData>>(File.ReadAllText(Path.Combine(Svc.PluginInterface.AssemblyLocation.DirectoryName, "festivals.yaml")));
             foreach(var x in Svc.Data.GetExcelSheet<Festival>())
             {
@@ -103,6 +104,7 @@ public unsafe class Hyperborea : IDalamudPlugin
     private void Tick()
     {
         Bench.Update();
+        Nameplates.Update();
         if(Enabled)
         {
             if (C.FastTeleport)
@@ -274,6 +276,7 @@ public unsafe class Hyperborea : IDalamudPlugin
         {
             Utils.Revert();
         }
+        Nameplates.Dispose();
         Bench.Dispose();
         BenchLoader.Dispose();
         SoundGuard.Dispose();

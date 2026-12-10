@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// See NOTICE.md.
+
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.Gui.NamePlate;
+using Dalamud.Game.Text.SeStringHandling;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
+using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectTargetableFlags;
+using GameObjectStruct = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+
+namespace Hyperborea;
+
+/// <summary>
+/// Real in-game nameplates:
+/// - debug mob placeholders (EventNPCs showing a monster species, see <see cref="Placeholders.Mobs"/>): those ENpcBase rows have
+///   no name, so the client object's own name is set ("Enemy 20177"), they're made targetable, and the nameplate
+///   is coloured like a hostile enemy's (FATE enemies orange);
+/// - benchmark NPCs: named "NPC 1060913"; in quest layers, the game's own quest marker and "&lt;Quest EveRmc105&gt;" as title.
+/// </summary>
+public static unsafe class Nameplates
+{
+    // Nameplate colours are packed 0xAABBGGRR.
+    const uint EnemyText = 0xFF8080FF; // hostile red (approximation of the game's)
+    const uint EnemyEdge = 0xFF000050;
+    const uint FateText = 0xFF2EA8FF;  // orange
+    const uint FateEdge = 0xFF002A5A;
+
+    /// <summary>Placed NPC per spawned object (matched by position once), and each renamed NPC's original name.</summary>
+    static readonly Dictionary<ulong, Bench.PlacedNpc> matched = [];
+    static readonly Dictionary<ulong, string> originalNames = [];
+
+    // OnDataUpdate gets every nameplate on every update; OnNamePlateUpdate only the ones the game flags, so the game's own
+    // values showed in between (quest markers flickered).
+    public static void Init() => Svc.NamePlates.OnDataUpdate += OnDataUpdate;
+
+    public static void Dispose() => Svc.NamePlates.OnDataUpdate -= OnDataUpdate;
+
+    /// <summary>Forget matches from the previous map (called on Load).</summary>
+    public static void Reset()
+    {
+        matched.Clear();
+        originalNames.Clear();
+    }
+
+    static Bench.PlacedNpc Placed(Dalamud.Game.ClientState.Objects.Types.IGameObject obj)
+    {
+        if (Bench.PlacedNpcs.Count == 0) return null;
+        if (!matched.TryGetValue(obj.GameObjectId, out var n)) matched[obj.GameObjectId] = n = Bench.FindPlacedNpc(obj.Position);
+        return n;
+    }
+
+    static uint QuestIcon(Bench.PlacedNpc n)
+    {
+        if (n?.Quest == null || C.BenchQuestMarkers == 0 || (C.BenchQuestMarkers == 2 && !n.First)) return 0;
+        return n.Main ? C.BenchQuestIconMain : C.BenchQuestIconSide;
+    }
+
+    static void SetName(GameObjectStruct* go, string name)
+    {
+        var bytes = Encoding.UTF8.GetBytes(name + "\0");
+        fixed (byte* p = bytes) go->SetName(p);
+    }
+
+    /// <summary>Called every frame: names, targetability and quest markers on the client objects.</summary>
+    public static void Update()
+    {
+        if (!Bench.Active) return;
+        foreach (var obj in Svc.Objects)
+        {
+            if (obj.ObjectKind != ObjectKind.EventNpc) continue;
+            var go = (GameObjectStruct*)obj.Address;
+            if (Bench.MobNames.TryGetValue(obj.BaseId, out var mob))
+            {
+                var want = C.BenchMobNames ? mob.Name : "";
+                if (obj.Name.TextValue != want) SetName(go, want);
+                if (!go->TargetableStatus.HasFlag(ObjectTargetableFlags.IsTargetable)) go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
+                continue;
+            }
+            var n = Placed(obj);
+            if (n == null) continue;
+            var current = obj.Name.TextValue;
+            if (!originalNames.ContainsKey(obj.GameObjectId)) originalNames[obj.GameObjectId] = current;
+            var name = C.BenchNpcIdNames ? $"NPC {n.BenchId}" : originalNames[obj.GameObjectId];
+            if (current != name) SetName(go, name);
+            var icon = QuestIcon(n);
+            if (go->NamePlateIconId != icon) go->NamePlateIconId = icon;
+        }
+    }
+
+    static void OnDataUpdate(INamePlateUpdateContext context, IReadOnlyList<INamePlateUpdateHandler> handlers)
+    {
+        if (!Bench.Active) return;
+        foreach (var h in handlers)
+        {
+            var obj = h.GameObject;
+            if (obj == null || obj.ObjectKind != ObjectKind.EventNpc) continue;
+            if (Bench.MobNames.TryGetValue(obj.BaseId, out var mob))
+            {
+                if (!C.BenchMobNames) continue;
+                var fate = mob.Name.StartsWith("FATE");
+                h.TextColor = fate ? FateText : EnemyText;
+                h.EdgeColor = fate ? FateEdge : EnemyEdge;
+                continue;
+            }
+            var n = Placed(obj);
+            var icon = QuestIcon(n);
+            if (icon == 0) continue;
+            h.MarkerIconId = (int)icon;
+            if (C.BenchQuestTitles)
+            {
+                h.TitleParts.LeftQuote = new SeString(new TextPayload("<"));
+                h.TitleParts.RightQuote = new SeString(new TextPayload(">"));
+                h.TitleParts.Text = new SeString(new TextPayload($"Quest {n.Quest}"));
+                h.IsPrefixTitle = false;
+                h.DisplayTitle = true;
+            }
+        }
+    }
+}

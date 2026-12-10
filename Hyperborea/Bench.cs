@@ -148,6 +148,20 @@ public static unsafe class Bench
 
         Deactivate();
         debugPacks = scene.Debug;
+        mobRanks.Clear();
+        MobNames.Clear();
+        PlacedNpcs.Clear();
+        npcAppearance.Clear();
+        repeatedNpc = null;
+        Nameplates.Reset();
+        // Read the map's NPC data up front: the game may reuse layouts it still has in memory, so Serve isn't always called for them.
+        try
+        {
+            var levelDir = scene.Lvb[..scene.Lvb.LastIndexOf('/')];
+            if (debugPacks) MobRanks(levelDir);
+            LoadNpcs(levelDir);
+        }
+        catch (Exception e) { e.Log(); }
         skipTypes = C.BenchSkipInstanceTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(x => int.TryParse(x, out var t) ? t : -1).Where(x => x >= 0).ToHashSet();
         var lvb = Serve(scene.Lvb);
@@ -189,7 +203,7 @@ public static unsafe class Bench
             if (!path.EndsWith(".lgb")) return dest;
             var isEventLayout = path.EndsWith("/planevent.lgb") || path.EndsWith("/planlive.lgb");
             if (isEventLayout && C.BenchHideEvents) return StripLayers(dest);
-            return PatchLayout(dest, isEventLayout) ?? (isEventLayout ? StripLayers(dest) : dest);
+            return PatchLayout(dest, path, isEventLayout) ?? (isEventLayout ? StripLayers(dest) : dest);
         }
         catch (Exception e)
         {
@@ -225,20 +239,138 @@ public static unsafe class Bench
 
     static bool IsLgb(byte[] d) => d.Length >= 36 && d[0] == 'L' && d[1] == 'G' && d[2] == 'B' && d[12] == 'L' && d[13] == 'G' && d[14] == 'P';
 
+    /// <summary>Calls <paramref name="action"/> with the offset of every instance in an .lgb (LGB1/LGP1 layout).</summary>
+    static void ForEachInstance(byte[] d, Action<int> action) => ForEachInstance(d, (inst, _) => action(inst));
+
+    /// <summary>Same, with the name of the layer each instance is in.</summary>
+    static void ForEachInstance(byte[] d, Action<int, string> action)
+    {
+        int I32(int o) => BitConverter.ToInt32(d, o);
+        var layers = 20 + I32(28);
+        for (var i = 0; i < I32(32); i++)
+        {
+            var layer = layers + I32(layers + 4 * i);
+            var nameAt = layer + I32(layer + 4); // layer name, relative to the layer
+            var name = Encoding.UTF8.GetString(d, nameAt, Array.IndexOf(d, (byte)0, nameAt) - nameAt);
+            var list = layer + I32(layer + 8);
+            for (var j = 0; j < I32(layer + 12); j++) action(list + I32(list + 4 * j), name);
+        }
+    }
+
+    static readonly Dictionary<string, Dictionary<uint, int>> mobRanks = [];
+    /// <summary>Placeholder ENpcBase ID -> name to show and the benchmark mob (BNpcBase) ID it stands for, on the loaded map.</summary>
+    public static readonly Dictionary<uint, (string Name, uint BenchId)> MobNames = [];
+
+    /// <summary>
+    /// An unknown-to-retail EventNPC placed in the loaded map's planevent.lgb, with the quest layer (QST_*) it is in, if any.
+    /// The benchmark has no Quest rows, so which NPC gives a quest is unknown: <see cref="PlacedNpc.First"/> marks the first NPC
+    /// of each quest layer as the likely giver. Main vs side is guessed from the layer name.
+    /// </summary>
+    public record PlacedNpc(Vector3 Position, uint BenchId, string Quest, bool First, bool Main);
+    public static readonly List<PlacedNpc> PlacedNpcs = [];
+    /// <summary>Benchmark NPC ID -> story-character appearance on the loaded map: each distinct ID gets its own.</summary>
+    static readonly Dictionary<uint, uint> npcAppearance = [];
+    /// <summary>An NPC ID placed more than once on the loaded map (Field 2: one ID 99 times); it keeps the single placeholder NPC.</summary>
+    static uint? repeatedNpc;
+
+    static void LoadNpcs(string levelDir)
+    {
+        byte[] d;
+        lock (benchLock) d = ReadBenchFile($"{levelDir}/planevent.lgb");
+        if (d == null || !IsLgb(d)) return;
+        var npcs = Svc.Data.GetExcelSheet<ENpcBase>();
+        var seen = new HashSet<string>();
+        ForEachInstance(d, (inst, layer) =>
+        {
+            if (BitConverter.ToInt32(d, inst) != 8) return;
+            var id = BitConverter.ToUInt32(d, inst + 0x30);
+            if (npcs.HasRow(id)) return;
+            var pos = new Vector3(BitConverter.ToSingle(d, inst + 12), BitConverter.ToSingle(d, inst + 16), BitConverter.ToSingle(d, inst + 20));
+            string quest = null;
+            if (layer.StartsWith("QST_") && !layer.Contains("_Warp") && !layer.Contains("EvMap") && !layer.Contains("VfxTest") && !layer.Contains("_Common"))
+                quest = layer[4..];
+            var main = quest != null && (quest.StartsWith("EveRm") || quest.Contains("MAIN"));
+            PlacedNpcs.Add(new(pos, id, quest, quest != null && seen.Add(quest), main));
+        });
+        var counts = PlacedNpcs.GroupBy(n => n.BenchId).ToDictionary(g => g.Key, g => g.Count());
+        var top = counts.OrderByDescending(x => x.Value).FirstOrDefault();
+        repeatedNpc = top.Value > 1 ? top.Key : null;
+        var npcSheet = Svc.Data.GetExcelSheet<ENpcBase>();
+        var pool = Placeholders.StoryNpcs.Where(x => npcSheet.HasRow(x)).ToArray();
+        var rank = 0;
+        foreach (var id in counts.Keys.Where(x => x != repeatedNpc).Order())
+            npcAppearance[id] = pool[rank++ % pool.Length];
+        PluginLog.Information($"[Bench] {PlacedNpcs.Count} placed NPCs ({counts.Count} distinct, {pool.Length} appearances), {seen.Count} quest layers");
+    }
+
+    /// <summary>The placed NPC at this position (layout NPCs spawn exactly where they are placed), or null.</summary>
+    public static PlacedNpc FindPlacedNpc(Vector3 position)
+    {
+        foreach (var n in PlacedNpcs)
+            if (Vector3.DistanceSquared(n.Position, position) < 0.25f) return n;
+        return null;
+    }
+
+    /// <summary>
+    /// The distinct BattleNPC base IDs placed on a map (its planmap and planevent layouts), sorted, mapped to their index.
+    /// Used to give every mob type on a map its own placeholder species.
+    /// </summary>
+    static Dictionary<uint, int> MobRanks(string levelDir)
+    {
+        var key = (debugPacks ? "d:" : "") + levelDir;
+        if (mobRanks.TryGetValue(key, out var ranks)) return ranks;
+        var ids = new SortedSet<uint>();
+        var fate = new HashSet<uint>();
+        foreach (var name in new[] { "planmap.lgb", "planevent.lgb" })
+        {
+            byte[] d;
+            lock (benchLock) d = ReadBenchFile($"{levelDir}/{name}");
+            if (d == null || !IsLgb(d)) continue;
+            ForEachInstance(d, (inst, layer) =>
+            {
+                if (BitConverter.ToInt32(d, inst) != 9) return;
+                var id = BitConverter.ToUInt32(d, inst + 0x30);
+                ids.Add(id);
+                if (layer.StartsWith("FATE", StringComparison.OrdinalIgnoreCase)) fate.Add(id);
+            });
+        }
+        ranks = ids.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
+        mobRanks[key] = ranks;
+        foreach (var (id, i) in ranks)
+        {
+            var mob = Placeholders.Mobs[i % Placeholders.Mobs.Length];
+            MobNames[mob.Id] = ($"{(fate.Contains(id) ? "FATE Enemy" : "Enemy")} {id:D5}", id);
+        }
+        return ranks;
+    }
+
     /// <summary>
     /// Rewrites a bench layout (.lgb) so retail can load it:
     /// - removes instances of the types in "Skip layout types" (default 86, water volumes, which crash retail);
     /// - with <paramref name="events"/>: NPCs retail doesn't know become a placeholder NPC (bench NPCs crash StandObjectManager),
-    ///   unknown event objects an invisible placeholder.
+    ///   unknown event objects an invisible placeholder;
+    /// - debug maps: BattleNPCs become placeholder EventNPCs (or are removed), BgParts with missing files are removed.
     /// Returns the patched copy, the original path if nothing changed, or null if the file can't be parsed.
     /// </summary>
-    static string PatchLayout(string lgb, bool events)
+    static string PatchLayout(string lgb, string gamePath, bool events)
     {
         try
         {
             var d = File.ReadAllBytes(lgb);
             if (!IsLgb(d)) return null;
-            var npcs = Svc.Data.GetExcelSheet<ENpcBase>();
+            var npcSheet = Svc.Data.GetExcelSheet<ENpcBase>();
+            // With varied placeholders, every distinct NPC ID on the map gets its own story-character appearance (see LoadNpcs);
+            // an ID placed many times, and every NPC when varied is off, uses the single placeholder (wandering minstrel).
+            uint NpcFor(uint benchId)
+            {
+                if (!C.BenchVariedNpcs || benchId == repeatedNpc) return C.BenchPlaceholderNpc;
+                if (npcAppearance.TryGetValue(benchId, out var look)) return look;
+                var id = Placeholders.StoryNpcFor(benchId);
+                return npcSheet.HasRow(id) ? id : C.BenchPlaceholderNpc;
+            }
+            var convertMobs = debugPacks && C.BenchMobPlaceholders && !C.BenchHideEvents;
+            var ranks = convertMobs ? MobRanks(gamePath[..gamePath.LastIndexOf('/')]) : null;
+            var npcs = npcSheet;
             var eobjs = Svc.Data.GetExcelSheet<EObj>();
             int I32(int o) => BitConverter.ToInt32(d, o);
             string Str(int o) { var e = Array.IndexOf(d, (byte)0, o); return System.Text.Encoding.UTF8.GetString(d, o, e - o); }
@@ -247,7 +379,7 @@ public static unsafe class Bench
             const int chunkData = 20; // offsets in the LGP1 chunk are relative to here
             var layers = chunkData + I32(28);
             var layerCount = I32(32);
-            int npcCount = 0, eobjCount = 0, removed = 0;
+            int npcCount = 0, eobjCount = 0, mobCount = 0, removed = 0;
             for (var i = 0; i < layerCount; i++)
             {
                 var layer = layers + I32(layers + 4 * i);
@@ -260,8 +392,6 @@ public static unsafe class Bench
                     var inst = list + rel;
                     var type = I32(inst);
                     var baseId = (uint)I32(inst + 0x30);
-                    // The debug packs still contain BattleNPC (9) placements (planmap/planevent) that the normal packs had stripped.
-                    // Their BNpcBase rows are empty in retail, so they're removed rather than risk the client acting on them.
                     // The debug packs place some models whose files exist in neither the debug nor the normal packs (nor retail).
                     // A missing collision file near the player leaves them invisible and unable to move, so drop those parts.
                     var missingPart = false;
@@ -273,14 +403,25 @@ public static unsafe class Bench
                             if (asset.Length > 0 && !FileAvailable(asset)) { missing.Add(asset); missingPart = true; }
                         }
                     }
-                    if (skipTypes.Contains(type) || (debugPacks && type == 9) || missingPart)
+                    // The debug packs still contain BattleNPC (9) placements (planmap/planevent) that the normal packs had stripped.
+                    // The client never spawns BattleNPCs from layouts, and their BNpcBase rows are empty anyway, so they become
+                    // EventNPCs (both start with the same NPC fields, base ID at +0x30) showing one monster species per mob ID,
+                    // or are removed.
+                    var mob = debugPacks && type == 9;
+                    if (skipTypes.Contains(type) || (mob && !convertMobs) || missingPart)
                     {
                         removed++;
                         continue;
                     }
-                    if (events && type == 8 && !npcs.HasRow(baseId)) // EventNPC
+                    if (mob)
                     {
-                        W32(inst + 0x30, (int)C.BenchPlaceholderNpc);
+                        W32(inst, 8);
+                        W32(inst + 0x30, (int)Placeholders.Mobs[ranks.GetValueOrDefault(baseId) % Placeholders.Mobs.Length].Id);
+                        mobCount++;
+                    }
+                    else if (events && type == 8 && !npcs.HasRow(baseId)) // EventNPC
+                    {
+                        W32(inst + 0x30, (int)NpcFor(baseId));
                         npcCount++;
                     }
                     else if (events && type == 45 && !eobjs.HasRow(baseId)) // EventObject
@@ -295,10 +436,10 @@ public static unsafe class Bench
                 W32(layer + 12, kept);
             }
             if (missing.Count > 0) PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: parts removed, files not found: {string.Join(", ", missing.Order())}");
-            if (npcCount + eobjCount + removed == 0) return lgb;
+            if (npcCount + eobjCount + mobCount + removed == 0) return lgb;
             var outPath = Path.ChangeExtension(lgb, ".patched.lgb");
             File.WriteAllBytes(outPath, d);
-            PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: {npcCount} NPCs -> placeholder, {eobjCount} event objects -> invisible, {removed} skipped instances removed");
+            PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: {npcCount} NPCs -> placeholder, {mobCount} mobs -> placeholder, {eobjCount} event objects -> invisible, {removed} skipped instances removed");
             return outPath;
         }
         catch (Exception e)

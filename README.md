@@ -10,7 +10,18 @@ Requires your own copy of the benchmark.
 - Field 2 - Yggdrasil / Fourth World Tree
 - Field 3 - Hringhorni, Realmship of Fire
 
-As most NPC data is not included in the benchmark, all NPCs you see are placeholders in their known positions.
+Each zone also has a `[Debug]` version, loaded from the older development data the benchmark ships alongside
+the real data. These are earlier builds of the same zones: different lighting and textures, block-outs, missing buildings,
+and mob placements that the normal data no longer has.
+
+The benchmark doesn't include NPC or enemy data, so everything you see stands in for it, in its real position:
+
+- NPCs are shown as story characters, a different appearance for each NPC on a map, named after their ID (`NPC 1060913`).
+- NPCs in quest layers get a quest marker and the quest layer name as title (`<Quest EveRmc105>`). Which NPC actually gives
+  a quest is unknown.
+- On the debug maps, mobs are shown as monsters, one species per mob type, named `Enemy 20177` or `FATE Enemy 20687`.
+
+These can be toggled under "NPCs and mobs".
 
 Based on Hyperborea.
 
