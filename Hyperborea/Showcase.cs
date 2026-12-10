@@ -220,6 +220,7 @@ public static unsafe class Showcase
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
+        if (kind == ShowcaseKind.Animations) StartTrace();
         var com = ClientObjectManager.Instance();
         var count = 0;
         for (var i = 0; i < entries.Count + specials.Count; i++)
@@ -266,7 +267,6 @@ public static unsafe class Showcase
         time->EorzeaTimeOverride = Hour * 3600;
         time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
-        if (kind == ShowcaseKind.Animations) StartTrace();
         if (count == all.Count) Status = $"{count} {(kind == ShowcaseKind.Cutscene ? "cutscene characters" : kind.ToString().ToLowerInvariant())} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
         else if (modError != null) timelineError = modError;
@@ -343,12 +343,29 @@ public static unsafe class Showcase
         }
         BenchLoader.TraceFilter = k => k.EndsWith(".pap") || k.EndsWith(".tmb") || k.Contains("_bm");
         traceUntil = Environment.TickCount64 + 20000;
+        // Penumbra reports every file it resolves for a game object, the inline animation loads included.
+        while (resolved.TryDequeue(out _)) { }
+        try
+        {
+            resolvedEvent ??= Svc.PluginInterface.GetIpcSubscriber<nint, string, string, object>("Penumbra.GameObjectResourcePathResolved");
+            resolvedEvent.Subscribe(OnResolved);
+        }
+        catch (Exception e) { PluginLog.Warning($"[Bench] Penumbra resolve event: {e.Message}"); }
+    }
+
+    static Dalamud.Plugin.Ipc.ICallGateSubscriber<nint, string, string, object> resolvedEvent;
+    static readonly System.Collections.Concurrent.ConcurrentQueue<(nint Object, string Game, string Full)> resolved = new();
+
+    static void OnResolved(nint obj, string gamePath, string fullPath)
+    {
+        if (resolved.Count < 50000) resolved.Enqueue((obj, gamePath, fullPath));
     }
 
     static void DumpTrace()
     {
         traceUntil = 0;
         BenchLoader.TraceFilter = null;
+        try { resolvedEvent?.Unsubscribe(OnResolved); } catch { }
         var lines = BenchLoader.Trace.ToList();
         // What Penumbra says the bastion and zephyr characters have loaded (game path <- file), drawn or not.
         try
@@ -363,6 +380,9 @@ public static unsafe class Showcase
                     var go = (GameObjectStruct*)com->GetObjectByIndex(idx);
                     if (go == null) continue;
                     indexes.Add(go->ObjectIndex);
+                    var files = resolved.Where(r => r.Object == (nint)go).Select(r => r.Game == r.Full ? $"    {r.Game}" : $"    {r.Game} <- {r.Full}").Distinct().ToList();
+                    lines.Add($"  {files.Count} files Penumbra resolved for it:");
+                    lines.AddRange(files.Where(f => !f.Contains(".tex") && !f.Contains(".mtrl")));
                     lines.Add($"character {names[idx]}: object {go->ObjectIndex}, draw object {(go->DrawObject == null ? "none" : "yes")}, ready to draw {go->IsReadyToDraw()}");
                     if (go->DrawObject != null) lines.Add("  " + PoseInfo((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)go->DrawObject));
                 }
