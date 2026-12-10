@@ -343,7 +343,11 @@ public static unsafe class Bench
         }
     }
 
-    static bool PreferBench(string path) => (!showcase && path.StartsWith("bgcommon/nature/")) || BenchModels.BenchOnlyVariantFiles.Contains(path);
+    // Attach points on showcase maps: the benchmark's files add points for its new weapons (Roegadyn men: lkm, rkm, rtr,
+    // bc2...); with retail's, a bastion's weapons have nowhere to sit. Penumbra rejects .atch redirects and its meta edits
+    // can't add points, so the file loader serves them.
+    static bool PreferBench(string path) => (!showcase && path.StartsWith("bgcommon/nature/")) || BenchModels.BenchOnlyVariantFiles.Contains(path)
+        || showcase && path.StartsWith("chara/xls/attachoffset/");
 
     /// <summary>A showcase is loaded: the zone is retail's, so only files retail lacks come from the benchmark.</summary>
     static bool showcase;
