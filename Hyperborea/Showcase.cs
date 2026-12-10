@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -150,7 +151,7 @@ public static unsafe class Showcase
             }
         }
         loggedState |= drawn > 0;
-        if (Kind == ShowcaseKind.Animations && timelineError == null) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs.";
+        if (Kind == ShowcaseKind.Animations) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs." + (timelineError == null ? "" : $" ({timelineError})");
     }
 
     static void Spawn(ShowcaseKind kind)
@@ -291,6 +292,9 @@ public static unsafe class Showcase
     static nint stringBase = TimelineRowSize;
     static readonly Dictionary<uint, byte[]> timelineOriginals = [];
     static nint keyBlock;
+    static readonly Dictionary<uint, (int Offset, byte[] Bytes)> timelineSizes = [];
+
+    static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
     static bool timelinesFailed;
     static string timelineError;
 
@@ -321,6 +325,21 @@ public static unsafe class Showcase
             if (column != checkData + KeyOffset) throw new Exception($"key column at +{column - checkData}, expected +{KeyOffset}");
             // String base relative to the row data (Lumina: the end of the fixed-size data).
             stringBase = (nint)(keyPtr - checkData) - (nint)U32(column);
+            var debug = new StringBuilder();
+            debug.AppendLine($"row 1: data {(nint)checkData:X}, string base +{stringBase}, key at +{keyPtr - checkData}, stored offset {U32(column)}");
+            debug.AppendLine($"row 1 [-16, +64): {Hex(checkData - 16, 80)}");
+            // In the .exd file each row's data follows a header: u32 data size, u16 sub-row count (big-endian). If the game bounds
+            // string offsets by that size, a key outside the row reads as empty: find the size field from row 1 to raise ours.
+            var keyEnd = (uint)(keyPtr - checkData) + (uint)Encoding.UTF8.GetByteCount(checkKey) + 1;
+            int? sizeAt = null; bool sizeBig = false;
+            foreach (var off in new[] { -6, -8, -4 })
+            {
+                var be = BinaryPrimitives.ReadUInt32BigEndian(new ReadOnlySpan<byte>(checkData + off, 4));
+                var le = *(uint*)(checkData + off);
+                if (be >= keyEnd && be <= keyEnd + 8) { sizeAt = off; sizeBig = true; break; }
+                if (le >= keyEnd && le <= keyEnd + 8) { sizeAt = off; sizeBig = false; break; }
+            }
+            debug.AppendLine($"row 1 key ends at +{keyEnd}; size field: {(sizeAt is int o ? $"{o} ({(sizeBig ? "big" : "little")}-endian)" : "not found")}");
 
             var rows = new List<(uint Row, nint Data)>();
             foreach (var t in ShowcaseData.Timelines)
@@ -338,6 +357,7 @@ public static unsafe class Showcase
             if (keyBlock == 0) throw new Exception("no memory for the timeline keys near the sheet data");
 
             var at = 0;
+            var readBackFailures = 0;
             for (var i = 0; i < ShowcaseData.Timelines.Length; i++)
             {
                 var (rowId, data) = rows[i];
@@ -345,13 +365,28 @@ public static unsafe class Showcase
                 var offset = (uint)(keyBlock + at - (data + stringBase));
                 at += keys[i].Length;
                 var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, offset, big);
+                if (i == 0) debug.AppendLine($"row {rowId} before [-16, +64): {Hex((byte*)data - 16, 80)}");
                 timelineOriginals[rowId] = new Span<byte>((byte*)data, TimelineRowSize).ToArray();
+                if (sizeAt is int so)
+                {
+                    var p = (byte*)data + so;
+                    timelineSizes[rowId] = (so, new Span<byte>(p, 4).ToArray());
+                    var newSize = new byte[4];
+                    var end = (uint)(offset + stringBase + keys[i].Length);
+                    if (sizeBig) BinaryPrimitives.WriteUInt32BigEndian(newSize, end); else BinaryPrimitives.WriteUInt32LittleEndian(newSize, end);
+                    BenchModels.WriteRow(p, newSize);
+                }
                 BenchModels.WriteRow((byte*)data, bytes);
                 var written = exd->GetRowBySheetAndRowId(sheet, rowId);
                 var backPtr = written->GetColumnString(KeyColumn).Value;
                 var back = backPtr == null ? null : Marshal.PtrToStringUTF8((nint)backPtr);
-                if (back != Key(ShowcaseData.Timelines[i].Values)) throw new Exception($"row {rowId} key reads back as '{back}'");
+                if (i == 0) debug.AppendLine($"row {rowId} after [-16, +64): {Hex((byte*)data - 16, 80)}, offset {offset}, key reads back as '{back}'");
+                if (back != Key(ShowcaseData.Timelines[i].Values)) readBackFailures++;
             }
+            debug.AppendLine($"{readBackFailures} of {rows.Count} keys don't read back through the game's accessor");
+            File.WriteAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"), debug.ToString());
+            // Not fatal: the game may read keys another way. Playback shows whether it works.
+            if (readBackFailures > 0) timelineError = $"{readBackFailures} keys don't read back (see showcase-debug.txt); trying anyway";
             PluginLog.Information($"[Bench] ActionTimeline: {rows.Count} benchmark rows patched");
             return true;
         }
@@ -403,12 +438,15 @@ public static unsafe class Showcase
                 foreach (var (rowId, bytes) in timelineOriginals)
                 {
                     var row = exd->GetRowBySheetAndRowId(sheet, rowId);
-                    if (row != null && row->Data != null) BenchModels.WriteRow((byte*)row->Data, bytes);
+                    if (row == null || row->Data == null) continue;
+                    BenchModels.WriteRow((byte*)row->Data, bytes);
+                    if (timelineSizes.TryGetValue(rowId, out var size)) BenchModels.WriteRow((byte*)row->Data + size.Offset, size.Bytes);
                 }
             }
         }
         catch (Exception e) { PluginLog.Error($"[Bench] ActionTimeline restore failed: {e.Message}"); }
         timelineOriginals.Clear();
+        timelineSizes.Clear();
         if (keyBlock != 0) { VirtualFree(keyBlock, 0, 0x8000 /* release */); keyBlock = 0; }
     }
 
