@@ -368,6 +368,14 @@ public static unsafe class Showcase
         // As an NPC, not a player (the copy made it one): the game only renders NPC-only faces (e.g. Hildibrand's and Visna's,
         // 200+) on NPCs, and the battle effects setting for other players would filter their action effects.
         go->ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.BattleNpc;
+        // Everything the copy of the player brought is cleared, then the look's own parts are written: humans their gear,
+        // weapons and glasses; demihumans (ModelChara type 2) the parts their body is built from (d1090: e0001 v1, from the
+        // row's Base and Variant); monsters nothing (their body is the ModelChara).
+        for (var s = 0; s < 10; s++) dd->EquipmentModelIds[s] = default;
+        dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = default;
+        dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = default;
+        dd->GlassesIds[0] = 0;
+        dd->GlassesIds[1] = 0;
         if (IsHuman(l.ModelChara))
         {
             for (var i = 0; i < 26; i++) dd->CustomizeData.Data[i] = l.Customize[i];
@@ -382,16 +390,9 @@ public static unsafe class Showcase
             dd->GlassesIds[1] = l.Glasses1;
             if (weaponDrawn) chara->Timeline.Flags3 |= 1 << 6;
         }
-        else
+        else if (Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)l.ModelChara) is { Type: 2 } demi)
         {
-            for (var s = 0; s < 10; s++) dd->EquipmentModelIds[s] = default;
-            // Demihumans (ModelChara type 2) are built from equipment parts (d1090: e0001 variant 1, from the row's Base and
-            // Variant); with empty slots they have no model at all.
-            if (Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)l.ModelChara) is { Type: 2 } demi)
-                for (var s = 0; s < 5; s++)
-                    dd->EquipmentModelIds[s] = new EquipmentModelId { Id = demi.Base, Variant = demi.Variant };
-            dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = default;
-            dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = default;
+            for (var s = 0; s < 5; s++) dd->EquipmentModelIds[s] = new EquipmentModelId { Id = demi.Base, Variant = demi.Variant };
         }
         if (l.Scale > 0 && l.Scale != 1) go->Scale = l.Scale;
         go->SetPosition(pos.X, pos.Y, pos.Z);
