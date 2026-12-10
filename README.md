@@ -10,24 +10,20 @@ Requires your own copy of the benchmark.
 - Field 2 - Yggdrasil / Fourth World Tree
 - Field 3 - Hringhorni, Realmship of Fire
 
-Each zone also has a `[Debug]` version, loaded from the older development data the benchmark ships alongside
-the real data. These are earlier builds of the same zones: different lighting and textures, block-outs, missing buildings,
-and mob placements that the normal data no longer has.
+Each zone also has a `[Debug]` version, loaded from the included dev data in the benchmark files.
 
-The benchmark doesn't include NPC or enemy data, so everything you see stands in for it, in its real position:
+Different data is exclusive to each version, so you'll want to check both.
 
-- NPCs are shown as arbitrary characters, a different appearance for each NPC on a map, named after their ID (`NPC 1060913`).
-- NPCs in quest layers get a quest marker and the quest layer name as title (`<Quest EveRmc105>`). Which NPC actually gives
-  that quest is unknown.
-- On the debug maps, mobs are shown as monsters, one per mob type, named `Enemy 20177` or `FATE Enemy 20687`. They use the
-  monster models the benchmark ships, 19 of them new to retail; which monster each mob really is isn't in the data.
-  Their hunt spawn areas each show a behemoth (`Hunt Mob 12846460`).
-- Quest and FATE event objects are shown as targetable mimics (`EventObject 2015723`).
-
-These can be toggled under "NPCs and mobs".
+## Notes
+The benchmark doesn't include most NPC/enemy data, most appearances are placeholders:
+- NPCs appearances are arbitrary retail NPCs
+- NPCs in quest layers get quest marker and layer name as title. Actual questgiver is unknown.
+- Enemy appearances are arbitrary benchmark enemy models
+- Hunt enemies shown as behemoths
+- Quest and FATE event objects are shown as mimics.
 
 The "Overlay" section draws the map's areas from its layout data: FATE zones, hunt, gimmick and gathering spawn areas,
-quest areas and more, each type toggleable.
+quest areas and more
 
 Based on Hyperborea.
 
@@ -40,7 +36,6 @@ Based on Hyperborea.
 6. Click Load
 
 ## Download & Install
-
 1. Open the Dalamud Settings menu, this can be done through the button at the bottom of the plugin installer or by typing `/xlsettings` in the chat.
 2. Under Custom Plugin Repositories (in the Experimental tab), enter `https://raw.githubusercontent.com/JordanXion/BenchExplorer/main/repo.json` into one of the empty input fields.
 3. Click the `+` button.
@@ -48,10 +43,10 @@ Based on Hyperborea.
 5. Search for `BenchExplorer` in the `All Plugins` section of the Plugin Installer.
 
 ## Warnings
-
-- It is suggested to restart your game after use
+- Expect crashes or softlocks (use `/xlrestart` if softlocked).
+- It is suggested to restart your game after use.
 - Layout type 86 (a new water volume type) will cause issues if not excluded - leave it in "skip layout types" (default)
-- Attempting to walk through a zone loading border (i.e. the string of blue orbs seen in city states that take you from one zone to the next) will softlock your game and require a restart.
+- Attempting to walk through a zone loading border will softlock your game and require a restart.
 
 
 ## Credits
