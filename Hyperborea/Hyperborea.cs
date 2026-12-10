@@ -62,6 +62,7 @@ public unsafe class Hyperborea : IDalamudPlugin
             constraint.MaximumSize /= ImGuiHelpers.GlobalScaleSafe;
             constraint.MinimumSize /= ImGuiHelpers.GlobalScaleSafe;
             Config = EzConfig.Init<Config>();
+            Showcase.RestoreEffects(); // in case the game closed while a showcase had changed it
             EzConfigGui.Init(UI.DrawNeo, windowType: EzConfigGui.WindowType.Both);
             EzConfigGui.Window.SizeConstraints = constraint;
             EzConfigGui.Window.Flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar;

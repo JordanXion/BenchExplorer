@@ -93,8 +93,7 @@ public static unsafe class Showcase
                 var byId = npcs.ToDictionary(x => x.Id);
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
-                // Visna's bird: w3332 is a benchmark weapon with its own skeleton and animations, presumably the zephyr's bird; worn in the offhand.
-                byId[1059565] = Parse(ShowcaseData.Visna) with { OffHand = BirdWeapon };
+                byId[1059565] = Parse(ShowcaseData.Visna);
                 // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
                 return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
@@ -106,9 +105,6 @@ public static unsafe class Showcase
     }
 
     static string Key(string values) => values.Split(',')[6];
-
-    /// <summary>w3332 b0001 v1 (weapon model id: id, body, variant).</summary>
-    const ulong BirdWeapon = 3332 | (1UL << 16) | (1UL << 32);
 
     /// <summary>
     /// The animation grid's rows. Bastion's (mko) lose their weapon timeline (column 8): with one, the bastion turned invisible
@@ -223,6 +219,7 @@ public static unsafe class Showcase
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
         if (kind == ShowcaseKind.Animations) StartTrace();
+        if (NeedsPenumbra(kind)) ShowAllEffects();
         var com = ClientObjectManager.Instance();
         var count = 0;
         for (var i = 0; i < entries.Count + specials.Count; i++)
@@ -436,8 +433,32 @@ public static unsafe class Showcase
         return text;
     }
 
+    // The game's "Battle effects: others" setting hides these characters' action effects unless it's "Show all": it's set to that
+    // while an animation map is loaded, and restored after (the old value is kept in the config, so a crash doesn't lose it).
+    static void ShowAllEffects()
+    {
+        try
+        {
+            if (!Svc.GameConfig.TryGet(Dalamud.Game.Config.UiConfigOption.BattleEffectOther, out uint value) || value == 0) return;
+            if (C.BenchSavedBattleEffectOther < 0) { C.BenchSavedBattleEffectOther = (int)value; ECommons.Configuration.EzConfig.Save(); }
+            Svc.GameConfig.Set(Dalamud.Game.Config.UiConfigOption.BattleEffectOther, 0u);
+        }
+        catch (Exception e) { PluginLog.Warning($"[Bench] battle effects setting: {e.Message}"); }
+    }
+
+    /// <summary>Puts the "Battle effects: others" setting back if a showcase changed it.</summary>
+    public static void RestoreEffects()
+    {
+        if (C.BenchSavedBattleEffectOther < 0) return;
+        try { Svc.GameConfig.Set(Dalamud.Game.Config.UiConfigOption.BattleEffectOther, (uint)C.BenchSavedBattleEffectOther); }
+        catch (Exception e) { PluginLog.Warning($"[Bench] battle effects setting: {e.Message}"); return; }
+        C.BenchSavedBattleEffectOther = -1;
+        ECommons.Configuration.EzConfig.Save();
+    }
+
     public static void Despawn()
     {
+        RestoreEffects();
         RemoveAnimationMod();
         if (traceUntil != 0) DumpTrace();
         pending = ShowcaseKind.None;

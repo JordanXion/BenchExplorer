@@ -48,4 +48,6 @@ public class Config : IEzConfig
     public bool BenchHideEvents = false;
     /// <summary>Layout instance types removed from every bench .lgb. 86 = WaterRange (crashes retail on Field 1).</summary>
     public string BenchSkipInstanceTypes = "86";
+    /// <summary>The game's "Battle effects: others" value while an animation showcase has it on "Show all" (-1: not changed).</summary>
+    public int BenchSavedBattleEffectOther = -1;
 }
