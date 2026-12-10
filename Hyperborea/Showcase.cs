@@ -77,6 +77,7 @@ public static unsafe class Showcase
                 var byId = npcs.ToDictionary(x => x.Id);
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
+                byId[1059565] = Parse(ShowcaseData.Visna);
                 // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
                 return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
@@ -230,6 +231,10 @@ public static unsafe class Showcase
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
     }
 
+    /// <summary>ModelChara 0, or a special human model (type 1, e.g. Visna's 4928): customize data and gear apply.</summary>
+    static bool IsHuman(int modelChara)
+        => modelChara == 0 || Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)modelChara)?.Type == 1;
+
     static void Setup(Character* chara, Entry e, Vector3 pos, bool weaponDrawn, float turn = 0)
     {
         var go = (GameObjectStruct*)chara;
@@ -241,7 +246,7 @@ public static unsafe class Showcase
         var l = e.Look;
         chara->ModelContainer.ModelCharaId = l.ModelChara;
         var dd = &chara->DrawData;
-        if (l.ModelChara == 0)
+        if (IsHuman(l.ModelChara))
         {
             for (var i = 0; i < 26; i++) dd->CustomizeData.Data[i] = l.Customize[i];
             for (var s = 0; s < 10; s++)
@@ -271,7 +276,8 @@ public static unsafe class Showcase
     }
 
     static long traceUntil;
-    static readonly string[] Races = ["0101", "0104", "0201", "0204", "0301", "0401", "0501", "0504", "0601", "0604", "0701", "0801", "0901", "1001", "1101", "1104", "1201", "1204", "1301", "1401", "1501", "1601", "1701", "1801"];
+    /// <summary>Human bodies (adults, and children where they exist).</summary>
+    static readonly string[] Races = ["0101", "0104", "0201", "0204", "0301", "0401", "0501", "0504", "0601", "0604", "0701", "0704", "0801", "0804", "0901", "1001", "1101", "1104", "1201", "1204", "1301", "1304", "1401", "1404", "1501", "1601", "1701", "1801"];
 
     /// <summary>Records for 20 s which animation files the game checks for and requests (see showcase-debug.txt).</summary>
     static void StartTrace()
@@ -484,13 +490,19 @@ public static unsafe class Showcase
             if (disk == null) continue;
             map[path] = disk;
         }
-        // The benchmark has most battle animations only for the base body (c0101); other bodies use those too.
-        foreach (var (path, disk) in map.ToArray())
+        // The benchmark has most of these for one body only (mostly c0101; bastion's stances only for c0901), and every body
+        // the grid uses needs them: give each body that lacks one the c0101 version, or else any other body's.
+        var byRest = new Dictionary<string, string>();
+        foreach (var (path, disk) in map.OrderBy(x => x.Key.StartsWith("chara/human/c0101/") ? 0 : 1))
         {
-            if (!path.StartsWith("chara/human/c0101/")) continue;
+            if (!path.StartsWith("chara/human/c") || path.Length < 18) continue;
+            byRest.TryAdd(path[17..], disk); // after "chara/human/cXXXX"
+        }
+        foreach (var (rest, disk) in byRest)
+        {
             foreach (var r in Races)
             {
-                var other = $"chara/human/c{r}/" + path["chara/human/c0101/".Length..];
+                var other = $"chara/human/c{r}{rest}";
                 if (!map.ContainsKey(other) && !Svc.Data.FileExists(other)) map[other] = disk;
             }
         }

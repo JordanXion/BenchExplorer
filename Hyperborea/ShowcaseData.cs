@@ -177,8 +177,10 @@ public static class ShowcaseData
     /// <summary>Not benchmark NPC rows: Hildibrand (retail) in the benchmark player's reaper outfit and scythe (BenchmarkOverrideEquipment row 1, Hyur Midlander male); the player's own look isn't in the data and the d1090 demihuman.</summary>
     public static readonly string Reaper = "1059570|0|1.0|1 0 1 0 2 210 3 1 2 82 70 0 1 0 2 82 4 2 3 2 30 25 0 50 0 0|4295822066:0:0|0:0:0|0:0:0 131156:0:0 131156:0:0 131156:0:0 131156:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
     public static readonly string D1090 = "0|4969|1.0|0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0|0:0:0|0:0:0|0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
+    /// <summary>Visna (retail): the benchmark's zephyr is her, with the zephyr crossbow.</summary>
+    public static readonly string Visna = "1059565|4928|0.8|4 1 1 255 7 209 205 1 113 153 90 0 0 0 0 153 0 0 0 0 1 50 202 50 0 0|4295036133:0:0|0:0:0|74808:0:0 74808:0:0 74808:0:0 75439:0:0 74808:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
 
-    /// <summary>New benchmark ActionTimeline rows (columns in sheet order) and the NPC that plays each (0: d1090; 1059570: Hildibrand as reaper).</summary>
+    /// <summary>New benchmark ActionTimeline rows (columns in sheet order) and the NPC that plays each (0: d1090; 1059570: Hildibrand as reaper; 1059565: Visna as zephyr).</summary>
     public static readonly (uint Row, string Values, uint Actor)[] Timelines =
     [
         (14365, "0,3,false,0,0,1,ability/2km_reaper/abl004_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059570),
@@ -233,13 +235,13 @@ public static class ShowcaseData
         (14489, "1,2,false,0,1,1,battle/magic_pt15_start_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059035),
         (14490, "2,0,true,0,1,1,battle/magic_pt15_loop_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059035),
         (14491, "0,3,false,0,0,1,magic/brs_pictomancer/mgc029_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059035),
-        (14492, "0,3,false,0,0,1,ability/2cb_zephyr/abl007_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059031),
-        (14493, "0,3,false,0,0,1,battle/magic_zph_start_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059031),
-        (14494, "0,3,true,0,0,1,battle/magic_zph_loop_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059031),
-        (14495, "0,3,false,0,0,1,magic/2cb_zephyr/mgc001_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059031),
-        (14496, "1,3,false,0,0,1,limitbreak/lbk_zephyr_start_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059031),
-        (14497, "2,0,true,0,0,1,limitbreak/lbk_zephyr_loop_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059031),
-        (14498, "0,3,false,0,0,1,limitbreak/lbk_zephyr_lv3_bm,0,1,1,1,0,0,false,false,0,false,false,true,0,0,false", 1059031),
+        (14492, "0,3,false,0,0,1,ability/2cb_zephyr/abl007_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059565),
+        (14493, "0,3,false,0,0,1,battle/magic_zph_start_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059565),
+        (14494, "0,3,true,0,0,1,battle/magic_zph_loop_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059565),
+        (14495, "0,3,false,0,0,1,magic/2cb_zephyr/mgc001_bm,0,1,1,1,0,0,false,true,0,false,false,true,0,0,false", 1059565),
+        (14496, "1,3,false,0,0,1,limitbreak/lbk_zephyr_start_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059565),
+        (14497, "2,0,true,0,0,1,limitbreak/lbk_zephyr_loop_bm,0,1,1,1,0,0,true,true,0,true,false,true,0,0,false", 1059565),
+        (14498, "0,3,false,0,0,1,limitbreak/lbk_zephyr_lv3_bm,0,1,1,1,0,0,false,false,0,false,false,true,0,0,false", 1059565),
         (14499, "0,3,false,0,0,1,mon_sp/d1090/mon_sp008_bm,0,1,1,1,0,0,false,false,0,false,false,true,0,0,false", 0),
     ];
 }
