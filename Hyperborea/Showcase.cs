@@ -96,7 +96,21 @@ public static unsafe class Showcase
                 byId[1059565] = Parse(ShowcaseData.Visna);
                 // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
-                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
+                // Bastion tests: its weapon-timeline rows (ws_s01, mgc001) leave it invisible. Which part of its look causes it?
+                var bastion = byId[1059021];
+                var ws01 = ShowcaseData.Timelines.First(t => Key(t.Values) == "ws/bt_mko_mko/ws_s01_bm").Row;
+                var mgc = ShowcaseData.Timelines.First(t => Key(t.Values) == "magic/mko_bastion/mgc001_bm").Row;
+                var tests = new List<Entry>
+                {
+                    new(bastion with { OffHand = 0 }, "TEST ws_s01 no offhand", ws01),
+                    new(bastion with { MainHand = 0, OffHand = 0 }, "TEST ws_s01 no weapons", ws01),
+                    new(bastion with { MainHand = byId[1059565].MainHand, OffHand = 0 }, "TEST ws_s01 crossbow", ws01),
+                    new(bastion with { MainHand = byId[1059570].MainHand, OffHand = 0 }, "TEST ws_s01 scythe", ws01),
+                    new(byId[1059570], "TEST ws_s01 on reaper", ws01),
+                    new(bastion with { OffHand = 0 }, "TEST mgc001 no offhand", mgc),
+                    new(bastion with { MainHand = 0, OffHand = 0 }, "TEST mgc001 no weapons", mgc),
+                };
+                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350), .. tests,
                     .. ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row))];
             case ShowcaseKind.Cutscene:
                 return CutsceneEntries(npcs);
@@ -342,7 +356,7 @@ public static unsafe class Showcase
             if (PenumbraLoaded)
             {
                 var com = ClientObjectManager.Instance();
-                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
+                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("TEST") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
                 var indexes = new List<ushort>();
                 foreach (var (idx, _) in picks)
                 {
