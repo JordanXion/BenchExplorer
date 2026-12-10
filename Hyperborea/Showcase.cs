@@ -363,8 +363,9 @@ public static unsafe class Showcase
         var body = (ushort)(model >> 16);
         if (id == 0) return false;
         var dir = $"chara/weapon/w{id:D4}/obj/body/b{body:D4}";
-        var ok = Bench.FileAvailable($"{dir}/model/w{id:D4}b{body:D4}.mdl") && Bench.FileAvailable($"{dir}/b{body:D4}.imc");
-        if (!ok) PluginLog.Information($"[Bench] showcase: weapon w{id:D4} b{body:D4} left off (its model or .imc exists nowhere)");
+        // A missing .imc is made up from the weapon whose material the model uses (Bench.SharedWeaponImc).
+        var ok = Bench.FileAvailable($"{dir}/model/w{id:D4}b{body:D4}.mdl");
+        if (!ok) PluginLog.Information($"[Bench] showcase: weapon w{id:D4} b{body:D4} left off (its model exists nowhere)");
         return ok;
     }
 
@@ -402,8 +403,7 @@ public static unsafe class Showcase
                 var (model, dye, dye2) = l.Gear[s];
                 dd->EquipmentModelIds[s] = new EquipmentModelId { Id = (ushort)model, Variant = (byte)(model >> 16), Stain0 = dye, Stain1 = dye2 };
             }
-            // A weapon whose model or variant file exists nowhere keeps the whole character from being drawn (NPC 1059149's
-            // w0634 b0001; NPC 1059021's gun-shield w3252 b0001, which has no .imc): those are left off.
+            // A weapon whose model exists nowhere keeps the whole character from being drawn (NPC 1059149's w0634 b0001): left off.
             if (!C.BenchShowcaseNoWeapons)
             {
                 if (WeaponExists(l.MainHand))

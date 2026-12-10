@@ -297,6 +297,25 @@ public static unsafe class Bench
         }
     }
 
+    /// <summary>
+    /// A weapon variant file (.imc) the benchmark doesn't ship, for a weapon model it does: the model uses another weapon's
+    /// material (bastion's gun-shield w3252 uses its main weapon w3202's), so that weapon's .imc serves. Without an .imc the
+    /// weapon never loads, and the character holding it is never drawn.
+    /// </summary>
+    static byte[] SharedWeaponImc(string path)
+    {
+        var m = Regex.Match(path, @"^chara/weapon/w(\d{4})/obj/body/b(\d{4})/b\d{4}\.imc$");
+        if (!m.Success) return null;
+        var model = ReadBenchFile($"chara/weapon/w{m.Groups[1].Value}/obj/body/b{m.Groups[2].Value}/model/w{m.Groups[1].Value}b{m.Groups[2].Value}.mdl");
+        if (model == null) return null;
+        var mtrl = Regex.Match(Encoding.ASCII.GetString(model), @"/mt_w(\d{4})b(\d{4})_");
+        if (!mtrl.Success || mtrl.Groups[1].Value == m.Groups[1].Value) return null;
+        var other = $"chara/weapon/w{mtrl.Groups[1].Value}/obj/body/b{mtrl.Groups[2].Value}/b{mtrl.Groups[2].Value}.imc";
+        var bytes = ReadBenchFile(other) ?? (Svc.Data.FileExists(other) ? Svc.Data.GetFile(other)?.Data : null);
+        if (bytes != null) PluginLog.Information($"[Bench] {path}: not in the benchmark, using {other} (its model's material is that weapon's)");
+        return bytes;
+    }
+
     static string Serve(string path)
     {
         try
@@ -307,7 +326,7 @@ public static unsafe class Bench
             if (!File.Exists(dest))
             {
                 byte[] bytes;
-                lock (benchLock) bytes = ReadBenchFile(path);
+                lock (benchLock) bytes = ReadBenchFile(path) ?? SharedWeaponImc(path);
                 if (bytes == null) return null;
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 File.WriteAllBytes(dest, bytes);
