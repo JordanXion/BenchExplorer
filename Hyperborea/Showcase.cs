@@ -114,19 +114,35 @@ public static unsafe class Showcase
         if (loops.Count == 0 || Environment.TickCount64 < nextLoop) return;
         nextLoop = Environment.TickCount64 + 4000;
         var com = ClientObjectManager.Instance();
+        int drawn = 0, playing = 0;
         foreach (var (idx, timeline) in loops)
         {
             var chara = (Character*)com->GetObjectByIndex(idx);
             if (chara == null || chara->GameObject.DrawObject == null) continue;
-            chara->Timeline.TimelineSequencer.PlayTimeline((ushort)timeline);
+            drawn++;
+            var seq = &chara->Timeline.TimelineSequencer;
+            var active = false;
+            foreach (var id in seq->TimelineIds) if (id == timeline) active = true;
+            if (active) playing++;
+            else seq->PlayTimeline((ushort)timeline);
         }
+        if (Kind == ShowcaseKind.Animations && timelineError == null) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs.";
     }
 
     static void Spawn(ShowcaseKind kind)
     {
         var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
         if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
-        var entries = Entries(kind);
+        var all = Entries(kind);
+        // Huge ones stand on their own, north of (behind) the grid: (distance behind, height).
+        (float Back, float Up)? Special(Entry e) => kind switch
+        {
+            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (5000, 2000),
+            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (20, 0),
+            _ => null,
+        };
+        var entries = all.Where(e => Special(e) == null).ToList();
+        var specials = all.Where(e => Special(e) != null).ToList();
         var spacing = kind switch { ShowcaseKind.Monsters => 7f, ShowcaseKind.Animations => 3.5f, _ => 2.5f };
         var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1)));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
@@ -134,18 +150,26 @@ public static unsafe class Showcase
         var depth = (rows - 1) * spacing;
         var com = ClientObjectManager.Instance();
         var count = 0;
-        for (var i = 0; i < entries.Count; i++)
+        for (var i = 0; i < entries.Count + specials.Count; i++)
         {
-            var e = entries[i];
+            var e = i < entries.Count ? entries[i] : specials[i - entries.Count];
             var idx = com->CreateBattleCharacter();
-            if (idx == 0xFFFFFFFF) { Status = $"Out of character slots after {count} of {entries.Count}."; break; }
+            if (idx == 0xFFFFFFFF) { Status = $"Out of character slots after {count} of {all.Count}."; break; }
             var chara = (Character*)com->GetObjectByIndex((ushort)idx);
             if (chara == null) continue;
             spawned.Add((ushort)idx);
             count++;
-            var pos = new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
+            var pos = Special(e) is var (back, up)
+                ? new Vector3(Center.X, Center.Y + up, Center.Z - depth / 2 - back)
+                : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
             Setup(chara, e, pos, kind == ShowcaseKind.Animations);
-            if (e.Timeline != 0) loops[(ushort)idx] = e.Timeline;
+            if (e.Timeline != 0)
+            {
+                loops[(ushort)idx] = e.Timeline;
+                // As Brio's "base override": the timeline becomes the character's base animation, so it keeps playing.
+                chara->SetMode(CharacterModes.AnimLock, 0);
+                chara->Timeline.BaseOverride = (ushort)e.Timeline;
+            }
         }
         if (kind == ShowcaseKind.Monsters && BenchModels.Patched)
         {
@@ -168,9 +192,9 @@ public static unsafe class Showcase
         time->EorzeaTimeOverride = Hour * 3600;
         time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
-        if (count == entries.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
+        if (count == all.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
-        PluginLog.Information($"[Bench] showcase {kind}: {count} of {entries.Count} spawned");
+        PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
     }
 
     static void Setup(Character* chara, Entry e, Vector3 pos, bool weaponDrawn)
@@ -178,6 +202,9 @@ public static unsafe class Showcase
         var go = (GameObjectStruct*)chara;
         // Start from a valid character (Brio does the same), then put the benchmark look on it.
         chara->CharacterSetup.CopyFromCharacter(Player.Character, CharacterSetupContainer.CopyFlags.None);
+        // Copy it onto itself too (as Brio does): Penumbra/Glamourer link a copy to its source, and would otherwise treat these
+        // characters as the player (their looks ended up on the player).
+        chara->CharacterSetup.CopyFromCharacter(chara, CharacterSetupContainer.CopyFlags.None);
         var l = e.Look;
         chara->ModelContainer.ModelCharaId = l.ModelChara;
         var dd = &chara->DrawData;

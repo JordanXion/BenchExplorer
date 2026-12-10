@@ -216,9 +216,26 @@ public static unsafe class Bench
         Nameplates.Reset();
         BenchModels.Patch();
 
+        // Only the base map: the zone's NPCs, event objects and other placements (plan*.lgb) are replaced with empty layouts.
+        var map = new Dictionary<string, string>();
+        var bg = Svc.Data.GetExcelSheet<TerritoryType>().GetRowOrDefault(Showcase.Territory)?.Bg.ExtractText();
+        if (!bg.IsNullOrEmpty())
+        {
+            var levelDir = $"bg/{bg[..bg.LastIndexOf('/')]}".ToLowerInvariant();
+            foreach (var name in new[] { "planevent", "planlive", "planmap" })
+            {
+                var path = $"{levelDir}/{name}.lgb";
+                var file = Svc.Data.GetFile(path);
+                if (file == null) continue;
+                var dest = Path.Combine(CacheDir, "showcase", $"{Showcase.Territory}_{name}.lgb");
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.WriteAllBytes(dest, file.Data);
+                if (StripLayers(dest) is { } stripped) map[path] = stripped;
+            }
+        }
         clearRedirectsAt = 0;
         BenchLoader.OnMiss = Serve;
-        BenchLoader.SetRedirects([], CacheDir);
+        BenchLoader.SetRedirects(map, CacheDir);
         Active = true;
 
         if (Gui.UI.SavedZoneState == null) weatherBeforeLoad = EnvManager.Instance()->ActiveWeather;
