@@ -211,6 +211,7 @@ public static unsafe class Showcase
             return;
         }
         AuditTick();
+        BrowserNameplate();
         var now = Environment.TickCount64;
         if (loops.Count == 0 || now < nextLoop) return;
         nextLoop = now + 250;
@@ -1134,6 +1135,31 @@ public static unsafe class Showcase
         loops[slot] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
         chara->SetMode(CharacterModes.AnimLock, 0);
         chara->Timeline.BaseOverride = (ushort)(e.Timelines?[0] ?? e.Timeline);
+    }
+
+    /// <summary>
+    /// The game caches each nameplate's text by object id, and every client-made character has the same one (E0000000),
+    /// so it never notices the browser's character is a new one and keeps the old name. This writes the name into the cache.
+    /// </summary>
+    static void BrowserNameplate()
+    {
+        if (browserSlot is not { } slot || !names.TryGetValue(slot, out var name)) return;
+        var go = ClientObjectManager.Instance()->GetObjectByIndex(slot);
+        var ui = FFXIVClientStructs.FFXIV.Client.UI.UIModule.Instance();
+        if (go == null || ui == null) return;
+        var ui3d = ui->GetUI3DModule();
+        var atk = ui->GetRaptureAtkModule();
+        if (ui3d == null || atk == null) return;
+        for (var i = 0; i < ui3d->NamePlateObjectInfoCount; i++)
+        {
+            var info = ui3d->NamePlateObjectInfoPointers[i].Value;
+            if (info == null || info->GameObject != go) continue;
+            ref var plate = ref atk->NamePlateInfoEntries[info->NamePlateIndex];
+            if (plate.Name.ToString() == name) return;
+            plate.Name.SetString(name);
+            plate.IsDirty = true;
+            return;
+        }
     }
 
     /// <summary>The animation map's controls (in the benchmark window): the grid's category and the browser.</summary>
