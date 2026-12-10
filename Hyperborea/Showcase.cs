@@ -438,43 +438,7 @@ public static unsafe class Showcase
                     if (block != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)block, (ulong)size);
                 }
             }
-            // 4. Unused blank rows after ours (retail has e.g. 15180-16999 blank; nothing uses them): overwrite a run of them.
-            //    They have to come after ours: the game reads the distance as unsigned.
-            if (keyBlock == 0)
-            {
-                var ours = ShowcaseData.Timelines.Select(t => t.Row).ToHashSet();
-                var spare = new List<nint>();
-                for (uint r = ShowcaseData.Timelines.Max(t => t.Row) + 1; r < ShowcaseData.Timelines.Max(t => t.Row) + 3000; r++)
-                {
-                    if (ours.Contains(r)) continue;
-                    var row = exd->GetRowBySheetAndRowId(sheet, r);
-                    if (row == null || row->Data == null) continue;
-                    var d = (byte*)row->Data;
-                    var blank = true;
-                    for (var k = 0; k < TimelineRowSize; k++) if (k >= 4 && d[k] != 0) blank = false; // the key field points at an empty string
-                    if (blank) spare.Add((nint)d);
-                }
-                spare.Sort();
-                // longest run of consecutive row objects
-                int bestStart = 0, bestLen = 0;
-                for (int i = 0, j; i < spare.Count; i = j)
-                {
-                    for (j = i + 1; j < spare.Count && spare[j] - spare[j - 1] == spare[i + 1 < spare.Count ? i + 1 : i] - spare[i]; j++) { }
-                    if (j - i > bestLen) { bestLen = j - i; bestStart = i; }
-                }
-                var stride = bestLen > 1 ? spare[bestStart + 1] - spare[bestStart] : 0;
-                var capacity = stride * bestLen - 16;
-                debug.AppendLine($"spare blank rows: {spare.Count}, longest run {bestLen} x {stride} bytes");
-                if (bestLen > 1 && capacity >= need)
-                {
-                    var block = spare[bestStart];
-                    spareRows = new Span<byte>((byte*)block - 16, (int)(stride * bestLen)).ToArray();
-                    spareAt = block - 16;
-                    MemoryHelper.ChangePermission(block, (int)capacity, MemoryProtection.ReadWrite, out _);
-                    if (Try(block, "spare rows")) keyBlock = block;
-                    else { BenchModels.WriteRow((byte*)spareAt, spareRows); spareRows = null; }
-                }
-            }
+            // (Overwriting unused blank rows with the keys crashed the game: it reads every row on zone changes.)
             if (keyBlock == 0) throw new Exception("no place for the keys the game reads back (see showcase-debug.txt)");
 
             // Flags: try none (like the empty strings) first, then row 1's.
