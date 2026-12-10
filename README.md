@@ -16,9 +16,9 @@ and mob placements that the normal data no longer has.
 
 The benchmark doesn't include NPC or enemy data, so everything you see stands in for it, in its real position:
 
-- NPCs are shown as story characters, a different appearance for each NPC on a map, named after their ID (`NPC 1060913`).
+- NPCs are shown as arbitrary characters, a different appearance for each NPC on a map, named after their ID (`NPC 1060913`).
 - NPCs in quest layers get a quest marker and the quest layer name as title (`<Quest EveRmc105>`). Which NPC actually gives
-  a quest is unknown.
+  that quest is unknown.
 - On the debug maps, mobs are shown as monsters, one per mob type, named `Enemy 20177` or `FATE Enemy 20687`. They use the
   monster models the benchmark ships, 19 of them new to retail; which monster each mob really is isn't in the data.
   Their hunt spawn areas each show a behemoth (`Hunt Mob 12846460`).
