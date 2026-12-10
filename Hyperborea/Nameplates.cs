@@ -139,14 +139,7 @@ public static unsafe class Nameplates
         foreach (var h in handlers)
         {
             var obj = h.GameObject;
-            if (obj == null) continue;
-            // Showcase characters: the game keeps a slot's old nameplate text when the browser puts a new character in it.
-            if (Showcase.NameOf(obj.ObjectIndex) is { } shown)
-            {
-                if (h.Name.TextValue != shown) h.Name = new SeString(new TextPayload(shown));
-                continue;
-            }
-            if (obj.ObjectKind != ObjectKind.EventNpc) continue;
+            if (obj == null || obj.ObjectKind != ObjectKind.EventNpc) continue;
             var isMob = Bench.MobNames.TryGetValue(obj.BaseId, out var mob);
             if (isMob || (obj.BaseId == Placeholders.HuntMob && Bench.HuntMobs.Count > 0))
             {

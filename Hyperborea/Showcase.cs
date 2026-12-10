@@ -60,9 +60,6 @@ public static unsafe class Showcase
     static readonly List<ushort> spawned = [];
     static readonly Dictionary<ushort, Loop> loops = [];
     static readonly Dictionary<ushort, string> names = [];
-
-    /// <summary>The name of the showcase character in object slot <paramref name="index"/>, or null.</summary>
-    internal static string? NameOf(ushort index) => names.GetValueOrDefault(index);
     static ShowcaseKind pending;
     static bool loggedState;
     static long pendingSince;
