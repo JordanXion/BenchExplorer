@@ -385,6 +385,11 @@ public static unsafe class Showcase
         else
         {
             for (var s = 0; s < 10; s++) dd->EquipmentModelIds[s] = default;
+            // Demihumans (ModelChara type 2) are built from equipment parts (d1090: e0001 variant 1, from the row's Base and
+            // Variant); with empty slots they have no model at all.
+            if (Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)l.ModelChara) is { Type: 2 } demi)
+                for (var s = 0; s < 5; s++)
+                    dd->EquipmentModelIds[s] = new EquipmentModelId { Id = demi.Base, Variant = demi.Variant };
             dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = default;
             dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = default;
         }
