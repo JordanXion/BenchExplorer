@@ -71,6 +71,17 @@ public static unsafe class BenchModels
     static readonly Dictionary<uint, byte[]> originals = [];
     static bool failed;
 
+    /// <summary>Byte order of the client's sheet data, found by <see cref="Patch"/> (null until then).</summary>
+    public static bool? BigEndian { get; private set; }
+
+    /// <summary>Overwrites sheet row data in the client's memory.</summary>
+    internal static void WriteRow(byte* data, ReadOnlySpan<byte> bytes)
+    {
+        MemoryHelper.ChangePermission((nint)data, bytes.Length, MemoryProtection.ReadWrite, out var old);
+        bytes.CopyTo(new Span<byte>(data, bytes.Length));
+        MemoryHelper.ChangePermission((nint)data, bytes.Length, old);
+    }
+
     /// <summary>Whether the new rows are in the client's sheet (patched once per session; restored on <see cref="Restore"/>).</summary>
     public static bool Patched => originals.Count == NewRows.Length;
 
@@ -91,6 +102,7 @@ public static unsafe class BenchModels
             if (model == 197) bigEndian = false;
             else if (BinaryPrimitives.ReverseEndianness(model) == 197) bigEndian = true;
             else throw new Exception($"ModelChara row layout not as expected (row 648 model {model})");
+            BigEndian = bigEndian;
 
             foreach (var (rowId, values) in NewRows)
             {
@@ -99,9 +111,7 @@ public static unsafe class BenchModels
                 var data = (byte*)row->Data;
                 var bytes = Encode(values, bigEndian);
                 originals[rowId] = new Span<byte>(data, RowSize).ToArray();
-                MemoryHelper.ChangePermission((nint)data, RowSize, MemoryProtection.ReadWrite, out var old);
-                bytes.CopyTo(new Span<byte>(data, RowSize));
-                MemoryHelper.ChangePermission((nint)data, RowSize, old);
+                WriteRow(data, bytes);
             }
             PluginLog.Information($"[Bench] ModelChara: {NewRows.Length} benchmark monster rows patched ({(bigEndian ? "big" : "little")}-endian)");
             return true;
@@ -126,10 +136,7 @@ public static unsafe class BenchModels
             {
                 var row = exd->GetRowBySheetAndRowId(sheet, rowId);
                 if (row == null || row->Data == null) continue;
-                var data = (byte*)row->Data;
-                MemoryHelper.ChangePermission((nint)data, RowSize, MemoryProtection.ReadWrite, out var old);
-                bytes.CopyTo(new Span<byte>(data, RowSize));
-                MemoryHelper.ChangePermission((nint)data, RowSize, old);
+                WriteRow((byte*)row->Data, bytes);
             }
         }
         catch (Exception e)
@@ -137,6 +144,15 @@ public static unsafe class BenchModels
             PluginLog.Error($"[Bench] ModelChara restore failed: {e.Message}");
         }
         originals.Clear();
+    }
+
+    /// <summary>"m0296 b0008 v1" for one of the benchmark's new rows (retail's copy of the sheet has them blank).</summary>
+    public static string Describe(int modelChara)
+    {
+        var row = NewRows.FirstOrDefault(x => x.Row == modelChara);
+        if (row.Values == null) return null;
+        var v = row.Values.Split(',');
+        return $"m{int.Parse(v[1]):D4} b{int.Parse(v[2]):D4} v{v[3]}";
     }
 
     static byte[] Encode(string values, bool bigEndian)

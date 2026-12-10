@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// See NOTICE.md.
+
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using ECommons.GameHelpers;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.System.Framework;
+using ClientObjectManager = FFXIVClientStructs.FFXIV.Client.Game.Object.ClientObjectManager;
+using GameObjectStruct = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectTargetableFlags;
+
+namespace Hyperborea;
+
+public enum ShowcaseKind { None, Npcs, Monsters, Animations }
+
+/// <summary>
+/// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in an empty retail zone:
+/// - NPCs: the 163 ENpcBase rows only the benchmark has (looks and gear from its sheets; names aren't in the data);
+/// - Monsters: <see cref="BenchModels.Models"/>;
+/// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job.
+/// Benchmark files retail lacks are served while a showcase is loaded, like for the benchmark maps.
+/// </summary>
+public static unsafe class Showcase
+{
+    /// <summary>An empty, large modern house; the basement is a big, well-lit empty room.</summary>
+    public const uint Territory = 1251;
+    public static readonly Vector3 Center = new(0, -7, 0);
+
+    public static ShowcaseKind Kind { get; private set; }
+    public static string Status = "";
+
+    record Look(uint Id, int ModelChara, float Scale, byte[] Customize, ulong MainHand, byte MainDye, byte MainDye2,
+        ulong OffHand, byte OffDye, byte OffDye2, (uint Model, byte Dye, byte Dye2)[] Gear, ushort Glasses0, ushort Glasses1);
+
+    record Entry(Look Look, string Name, uint Timeline);
+
+    static readonly List<ushort> spawned = [];
+    static readonly Dictionary<ushort, uint> loops = [];
+    static ShowcaseKind pending;
+    static long pendingSince;
+    static long nextLoop;
+
+    static Look Parse(string s)
+    {
+        var p = s.Split('|');
+        static (ulong, byte, byte) W(string x) { var q = x.Split(':'); return (ulong.Parse(q[0]), byte.Parse(q[1]), byte.Parse(q[2])); }
+        var (mh, md, md2) = W(p[4]);
+        var (oh, od, od2) = W(p[5]);
+        var gear = p[6].Split(' ').Select(x => { var q = x.Split(':'); return (uint.Parse(q[0]), byte.Parse(q[1]), byte.Parse(q[2])); }).ToArray();
+        var gl = p[7].Split(':');
+        return new(uint.Parse(p[0]), int.Parse(p[1]), float.Parse(p[2], CultureInfo.InvariantCulture), p[3].Split(' ').Select(byte.Parse).ToArray(),
+            mh, md, md2, oh, od, od2, gear, ushort.Parse(gl[0]), ushort.Parse(gl[1]));
+    }
+
+    static List<Entry> Entries(ShowcaseKind kind)
+    {
+        var npcs = ShowcaseData.Npcs.Select(Parse).ToList();
+        switch (kind)
+        {
+            case ShowcaseKind.Npcs:
+                return npcs.Select(x => new Entry(x, $"NPC {x.Id}", 0)).ToList();
+            case ShowcaseKind.Monsters:
+                return BenchModels.Models.Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)).ToList();
+            case ShowcaseKind.Animations:
+                var byId = npcs.ToDictionary(x => x.Id);
+                byId[1059570] = Parse(ShowcaseData.Reaper);
+                byId[0] = Parse(ShowcaseData.D1090);
+                return ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row)).ToList();
+        }
+        return [];
+    }
+
+    static string Key(string values) => values.Split(',')[6];
+
+    static string ModelName(int modelChara)
+    {
+        var row = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.ModelChara>().GetRowOrDefault((uint)modelChara);
+        // The benchmark-only rows are blank in retail's copy Lumina reads; BenchModels has their values.
+        return row is { Model: > 0 } r ? $"m{r.Model:D4} b{r.Base:D4} v{r.Variant}" : BenchModels.Describe(modelChara) ?? $"ModelChara {modelChara}";
+    }
+
+    /// <summary>Called by <see cref="Bench.Load"/> after the zone load was started: spawns once the zone is up.</summary>
+    public static void Begin(ShowcaseKind kind)
+    {
+        Despawn();
+        Kind = kind;
+        pending = kind;
+        pendingSince = Environment.TickCount64;
+        Status = "Waiting for the zone to load...";
+    }
+
+    /// <summary>Called every frame.</summary>
+    public static void Update()
+    {
+        if (pending != ShowcaseKind.None)
+        {
+            var layout = FFXIVClientStructs.FFXIV.Client.LayoutEngine.LayoutWorld.Instance()->ActiveLayout;
+            if (Environment.TickCount64 - pendingSince < 3000 || layout == null || layout->TerritoryTypeId != Territory || !Player.Available) return;
+            var kind = pending;
+            pending = ShowcaseKind.None;
+            try { Spawn(kind); }
+            catch (Exception e) { e.Log(); Status = $"Spawning failed: {e.Message}"; }
+            return;
+        }
+        if (loops.Count == 0 || Environment.TickCount64 < nextLoop) return;
+        nextLoop = Environment.TickCount64 + 4000;
+        var com = ClientObjectManager.Instance();
+        foreach (var (idx, timeline) in loops)
+        {
+            var chara = (Character*)com->GetObjectByIndex(idx);
+            if (chara == null || chara->GameObject.DrawObject == null) continue;
+            chara->Timeline.TimelineSequencer.PlayTimeline((ushort)timeline);
+        }
+    }
+
+    static void Spawn(ShowcaseKind kind)
+    {
+        if (kind == ShowcaseKind.Animations && !PatchTimelines()) { Status = "The animation rows couldn't be added (see the log)."; return; }
+        if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
+        var entries = Entries(kind);
+        var spacing = kind switch { ShowcaseKind.Monsters => 7f, ShowcaseKind.Animations => 3.5f, _ => 2.5f };
+        var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1)));
+        var rows = (int)Math.Ceiling(entries.Count / (double)columns);
+        var width = (columns - 1) * spacing;
+        var depth = (rows - 1) * spacing;
+        var com = ClientObjectManager.Instance();
+        var count = 0;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            var idx = com->CreateBattleCharacter();
+            if (idx == 0xFFFFFFFF) { Status = $"Out of character slots after {count} of {entries.Count}."; break; }
+            var chara = (Character*)com->GetObjectByIndex((ushort)idx);
+            if (chara == null) continue;
+            spawned.Add((ushort)idx);
+            count++;
+            var pos = new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
+            Setup(chara, e, pos, kind == ShowcaseKind.Animations);
+            if (e.Timeline != 0) loops[(ushort)idx] = e.Timeline;
+        }
+        // Stand in front of the grid, facing it.
+        Player.GameObject->SetPosition(Center.X, Center.Y, Center.Z - depth / 2 - 4);
+        Player.GameObject->SetRotation(0);
+        nextLoop = Environment.TickCount64 + 2000;
+        if (count == entries.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
+        PluginLog.Information($"[Bench] showcase {kind}: {count} of {entries.Count} spawned");
+    }
+
+    static void Setup(Character* chara, Entry e, Vector3 pos, bool weaponDrawn)
+    {
+        var go = (GameObjectStruct*)chara;
+        // Start from a valid character (Brio does the same), then put the benchmark look on it.
+        chara->CharacterSetup.CopyFromCharacter(Player.Character, CharacterSetupContainer.CopyFlags.None);
+        var l = e.Look;
+        chara->ModelContainer.ModelCharaId = l.ModelChara;
+        var dd = &chara->DrawData;
+        if (l.ModelChara == 0)
+        {
+            for (var i = 0; i < 26; i++) dd->CustomizeData.Data[i] = l.Customize[i];
+            for (var s = 0; s < 10; s++)
+            {
+                var (model, dye, dye2) = l.Gear[s];
+                dd->EquipmentModelIds[s] = new EquipmentModelId { Id = (ushort)model, Variant = (byte)(model >> 16), Stain0 = dye, Stain1 = dye2 };
+            }
+            dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = new WeaponModelId { Value = l.MainHand & 0xFFFFFFFFFFFF, Stain0 = l.MainDye, Stain1 = l.MainDye2 };
+            dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = new WeaponModelId { Value = l.OffHand & 0xFFFFFFFFFFFF, Stain0 = l.OffDye, Stain1 = l.OffDye2 };
+            dd->GlassesIds[0] = l.Glasses0;
+            dd->GlassesIds[1] = l.Glasses1;
+            if (weaponDrawn) chara->Timeline.Flags3 |= 1 << 6;
+        }
+        else
+        {
+            for (var s = 0; s < 10; s++) dd->EquipmentModelIds[s] = default;
+            dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId = default;
+            dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId = default;
+        }
+        if (l.Scale > 0 && l.Scale != 1) go->Scale = l.Scale;
+        go->SetPosition(pos.X, pos.Y, pos.Z);
+        go->SetRotation(MathF.PI); // face the player, who stands in front of the grid
+        var bytes = Encoding.UTF8.GetBytes(e.Name + "\0");
+        fixed (byte* p = bytes) go->SetName(p);
+        go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
+        go->EnableDraw();
+    }
+
+    public static void Despawn()
+    {
+        pending = ShowcaseKind.None;
+        loops.Clear();
+        if (spawned.Count == 0) { Kind = ShowcaseKind.None; return; }
+        var com = ClientObjectManager.Instance();
+        foreach (var idx in spawned)
+        {
+            if (com->GetObjectByIndex(idx) != null) com->DeleteObjectByIndex(idx, 0);
+        }
+        spawned.Clear();
+        Kind = ShowcaseKind.None;
+    }
+
+    // ActionTimeline rows: retail has the row IDs, blank. Rows are 24 bytes; Key is a string, stored as an offset from the
+    // end of the row's fixed data, so the keys go in a block allocated above the sheet data.
+    static readonly (string Type, int Offset)[] TimelineLayout =
+    [
+        ("u8", 8), ("u8", 9), ("b0", 20), ("u8", 10), ("u8", 11), ("u8", 12), ("str", 0), ("u8", 13), ("u16", 4), ("u8", 14), ("u8", 15),
+        ("u8", 16), ("u16", 6), ("b1", 20), ("b2", 20), ("u8", 17), ("b3", 20), ("b4", 20), ("b5", 20), ("u8", 18), ("u8", 19), ("b6", 20),
+    ];
+    const int TimelineRowSize = 24;
+    static readonly Dictionary<uint, byte[]> timelineOriginals = [];
+    static nint keyBlock;
+    static bool timelinesFailed;
+
+    [DllImport("kernel32.dll")] static extern nint VirtualAlloc(nint address, nuint size, uint type, uint protect);
+    [DllImport("kernel32.dll")] static extern bool VirtualFree(nint address, nuint size, uint type);
+
+    static bool PatchTimelines()
+    {
+        if (timelineOriginals.Count == ShowcaseData.Timelines.Length) return true;
+        if (timelinesFailed) return false;
+        try
+        {
+            if (!BenchModels.Patch() || BenchModels.BigEndian is not bool big) throw new Exception("sheet byte order unknown");
+            var exd = Framework.Instance()->ExdModule;
+            var sheet = exd->GetSheetByName("ActionTimeline");
+            if (sheet == null) throw new Exception("ActionTimeline sheet not found");
+            uint U32(byte* p) => big ? BinaryPrimitives.ReadUInt32BigEndian(new ReadOnlySpan<byte>(p, 4)) : *(uint*)p;
+            // Check where strings live with row 1 ("battle/battle_start").
+            var check = exd->GetRowBySheetAndRowId(sheet, 1);
+            if (check == null || check->Data == null) throw new Exception("ActionTimeline row 1 not found");
+            var checkKey = Marshal.PtrToStringUTF8((nint)((byte*)check->Data + TimelineRowSize + U32((byte*)check->Data)));
+            if (checkKey != "battle/battle_start") throw new Exception($"ActionTimeline row layout not as expected (row 1 key '{checkKey}')");
+
+            var rows = new List<(uint Row, nint Data)>();
+            foreach (var t in ShowcaseData.Timelines)
+            {
+                var row = exd->GetRowBySheetAndRowId(sheet, t.Row);
+                if (row == null || row->Data == null) throw new Exception($"ActionTimeline row {t.Row} not found");
+                rows.Add((t.Row, (nint)row->Data));
+            }
+            // The key block has to sit above every row's data, within 4 GB (offsets are unsigned 32-bit).
+            var keys = ShowcaseData.Timelines.Select(t => Encoding.UTF8.GetBytes(Key(t.Values) + "\0")).ToArray();
+            var size = (nuint)(keys.Sum(k => k.Length) + 0x1000);
+            var start = (rows.Max(r => r.Data) + 0x10000) & ~0xFFFF;
+            for (nint a = start; keyBlock == 0 && a < start + 0x7FFF0000; a += 0x10000)
+                keyBlock = VirtualAlloc(a, size, 0x3000 /* commit | reserve */, 0x04 /* read/write */);
+            if (keyBlock == 0) throw new Exception("no memory for the timeline keys near the sheet data");
+
+            var at = 0;
+            for (var i = 0; i < ShowcaseData.Timelines.Length; i++)
+            {
+                var (rowId, data) = rows[i];
+                Marshal.Copy(keys[i], 0, keyBlock + at, keys[i].Length);
+                var offset = (uint)(keyBlock + at - (data + TimelineRowSize));
+                at += keys[i].Length;
+                var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, offset, big);
+                timelineOriginals[rowId] = new Span<byte>((byte*)data, TimelineRowSize).ToArray();
+                BenchModels.WriteRow((byte*)data, bytes);
+                var back = Marshal.PtrToStringUTF8(data + TimelineRowSize + (nint)U32((byte*)data));
+                if (back != Key(ShowcaseData.Timelines[i].Values)) throw new Exception($"row {rowId} key reads back as '{back}'");
+            }
+            PluginLog.Information($"[Bench] ActionTimeline: {rows.Count} benchmark rows patched");
+            return true;
+        }
+        catch (Exception e)
+        {
+            timelinesFailed = true;
+            PluginLog.Error($"[Bench] ActionTimeline patch failed: {e.Message}");
+            RestoreTimelines();
+            return false;
+        }
+    }
+
+    static byte[] EncodeTimeline(string values, uint keyOffset, bool big)
+    {
+        var v = values.Split(',');
+        if (v.Length != TimelineLayout.Length) throw new Exception($"expected {TimelineLayout.Length} columns, got {v.Length}");
+        var b = new byte[TimelineRowSize];
+        for (var i = 0; i < v.Length; i++)
+        {
+            var (type, at) = TimelineLayout[i];
+            var s = b.AsSpan(at);
+            switch (type)
+            {
+                case "u8": b[at] = byte.Parse(v[i], CultureInfo.InvariantCulture); break;
+                case "u16":
+                    var u = ushort.Parse(v[i], CultureInfo.InvariantCulture);
+                    if (big) BinaryPrimitives.WriteUInt16BigEndian(s, u); else BinaryPrimitives.WriteUInt16LittleEndian(s, u);
+                    break;
+                case "str":
+                    if (big) BinaryPrimitives.WriteUInt32BigEndian(s, keyOffset); else BinaryPrimitives.WriteUInt32LittleEndian(s, keyOffset);
+                    break;
+                default:
+                    if (bool.Parse(v[i])) b[at] |= (byte)(1 << (type[1] - '0'));
+                    break;
+            }
+        }
+        return b;
+    }
+
+    static void RestoreTimelines()
+    {
+        try
+        {
+            if (timelineOriginals.Count > 0)
+            {
+                var exd = Framework.Instance()->ExdModule;
+                var sheet = exd->GetSheetByName("ActionTimeline");
+                foreach (var (rowId, bytes) in timelineOriginals)
+                {
+                    var row = exd->GetRowBySheetAndRowId(sheet, rowId);
+                    if (row != null && row->Data != null) BenchModels.WriteRow((byte*)row->Data, bytes);
+                }
+            }
+        }
+        catch (Exception e) { PluginLog.Error($"[Bench] ActionTimeline restore failed: {e.Message}"); }
+        timelineOriginals.Clear();
+        if (keyBlock != 0) { VirtualFree(keyBlock, 0, 0x8000 /* release */); keyBlock = 0; }
+    }
+
+    public static void Dispose()
+    {
+        Despawn();
+        RestoreTimelines();
+    }
+}

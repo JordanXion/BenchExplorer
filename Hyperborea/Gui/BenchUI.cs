@@ -33,7 +33,7 @@ public static class BenchUI
             for (var i = 0; i < Bench.Scenes.Length; i++)
             {
                 if (ImGui.RadioButton(Bench.Scenes[i].Name, selected == i)) selected = i;
-                ImGuiEx.Tooltip(Bench.Scenes[i].Lvb);
+                ImGuiEx.Tooltip(Bench.Scenes[i].Lvb ?? $"Zone {Showcase.Territory} (an empty house), basement. A grid of the benchmark's {Bench.Scenes[i].Showcase.ToString().ToLowerInvariant()}.");
             }
             var scene = Bench.Scenes[selected];
 
@@ -143,6 +143,8 @@ public static class BenchUI
             }
             if (!Bench.Status.IsNullOrEmpty())
                 ImGuiEx.TextWrapped(Bench.Active ? EColor.GreenBright : ImGuiColors.DalamudGrey, Bench.Status);
+            if (Bench.Active && scene.Showcase != ShowcaseKind.None && !Showcase.Status.IsNullOrEmpty())
+                ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, Showcase.Status);
         }
         catch (Exception e)
         {

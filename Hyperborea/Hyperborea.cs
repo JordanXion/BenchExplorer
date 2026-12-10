@@ -279,6 +279,7 @@ public unsafe class Hyperborea : IDalamudPlugin
             Utils.Revert();
         }
         Nameplates.Dispose();
+        Showcase.Dispose();
         BenchModels.Restore();
         Bench.Dispose();
         BenchLoader.Dispose();

@@ -31,6 +31,10 @@ public static unsafe class Bench
         new("[Debug] Field 1 - Naglfar, Realmship of Water", "bg/ex6/01_vsl_v7/fld/v7f1/level/v7f1.lvb", new(15, 6, 397), true),
         new("[Debug] Field 2 - Yggdrasil / Fourth World Tree", "bg/ex6/02_qts_q7/fld/q7f2/level/q7f2.lvb", new(217, 104, -55), true),
         new("[Debug] Field 3 - Hringhorni, Realmship of Fire", "bg/ex6/01_vsl_v7/fld/v7f3/level/v7f3.lvb", new(-772, 161, -277), true),
+        // Grids of the benchmark's NPCs, monsters and new animations, in an empty retail house (see Showcase).
+        new("[Showcase] NPCs", null, Showcase.Center, showcase: ShowcaseKind.Npcs),
+        new("[Showcase] Monsters", null, Showcase.Center, showcase: ShowcaseKind.Monsters),
+        new("[Showcase] Animations", null, Showcase.Center, showcase: ShowcaseKind.Animations),
     ];
 
     /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>
@@ -132,6 +136,7 @@ public static unsafe class Bench
     /// <summary>Called every frame.</summary>
     public static void Update()
     {
+        if (Active && showcase) Showcase.Update();
         if (clearRedirectsAt != 0 && Environment.TickCount64 >= clearRedirectsAt)
         {
             clearRedirectsAt = 0;
@@ -143,10 +148,12 @@ public static unsafe class Bench
     public static void Load(BenchScene scene)
     {
         if (!BenchLoader.Ready) { Status = BenchLoader.Error ?? "File loader not ready."; return; }
+        if (scene.Showcase != ShowcaseKind.None) { LoadShowcase(scene); return; }
         var donorLvb = DonorLvb();
         if (donorLvb == null) { Status = $"Donor territory {C.BenchDonorTerritory} has no level."; return; }
 
         Deactivate();
+        showcase = false;
         debugPacks = scene.Debug;
         mobRanks.Clear();
         MobNames.Clear();
@@ -190,6 +197,40 @@ public static unsafe class Bench
     }
 
     /// <summary>
+    /// Loads the showcase zone (retail) and serves benchmark files retail doesn't have, for the grid's models and animations.
+    /// </summary>
+    static void LoadShowcase(BenchScene scene)
+    {
+        Deactivate();
+        debugPacks = false;
+        showcase = true;
+        mobRanks.Clear();
+        MobNames.Clear();
+        MobModels.Clear();
+        HuntMobs.Clear();
+        PlacedNpcs.Clear();
+        PlacedObjects.Clear();
+        Areas.Clear();
+        npcAppearance.Clear();
+        repeatedNpc = null;
+        Nameplates.Reset();
+        BenchModels.Patch();
+
+        clearRedirectsAt = 0;
+        BenchLoader.OnMiss = Serve;
+        BenchLoader.SetRedirects([], CacheDir);
+        Active = true;
+
+        if (Gui.UI.SavedZoneState == null) weatherBeforeLoad = EnvManager.Instance()->ActiveWeather;
+        var l = FFXIVClientStructs.FFXIV.Client.LayoutEngine.LayoutWorld.Instance()->ActiveLayout;
+        Gui.UI.SavedZoneState ??= new SavedZoneState(l->TerritoryTypeId, Player.Object.Position);
+        Utils.LoadZone(Showcase.Territory, false, false);
+        Player.GameObject->SetPosition(scene.Spawn.X, scene.Spawn.Y, scene.Spawn.Z);
+        Showcase.Begin(scene.Showcase);
+        Status = $"Loaded {scene.Name}";
+    }
+
+    /// <summary>
     /// A file the game asked for that retail doesn't have: unpack it from the benchmark to the cache and return its disk path
     /// (layouts are patched first). Returns null if retail has the file (except for <see cref="PreferBench"/> paths, where the benchmark copy wins) or the benchmark doesn't.
     /// Without this, retail shows "Could not locate data files" and the load hangs.
@@ -221,7 +262,10 @@ public static unsafe class Bench
         }
     }
 
-    static bool PreferBench(string path) => path.StartsWith("bgcommon/nature/") || BenchModels.BenchOnlyVariantFiles.Contains(path);
+    static bool PreferBench(string path) => (!showcase && path.StartsWith("bgcommon/nature/")) || BenchModels.BenchOnlyVariantFiles.Contains(path);
+
+    /// <summary>A showcase is loaded: the zone is retail's, so only files retail lacks come from the benchmark.</summary>
+    static bool showcase;
 
     /// <summary>
     /// Writes a copy of an .lgb with its layer count set to 0 (an empty but valid layer group).
@@ -600,8 +644,10 @@ public static unsafe class Bench
     /// </summary>
     public static void Deactivate(bool delayed = false)
     {
+        Showcase.Despawn();
         if (!Active) return;
         Active = false;
+        showcase = false;
         // Put the weather back so a benchmark-only weather id doesn't carry over into the next zone.
         var env = EnvManager.Instance();
         if (env != null && weatherBeforeLoad is byte w) env->ActiveWeather = w;
@@ -624,8 +670,10 @@ public static unsafe class Bench
     }
 }
 
-public class BenchScene(string name, string lvb, Vector3? spawn = null, bool debug = false)
+public class BenchScene(string name, string lvb, Vector3? spawn = null, bool debug = false, ShowcaseKind showcase = ShowcaseKind.None)
 {
+    /// <summary>A showcase grid in a retail zone instead of a benchmark map (<see cref="Lvb"/> is null).</summary>
+    public ShowcaseKind Showcase = showcase;
     public string Name = name;
     public string Lvb = lvb;
     public Vector3 Spawn = spawn ?? new(0, 50, 0);
