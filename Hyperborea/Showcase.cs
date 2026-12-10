@@ -15,13 +15,14 @@ using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.Object
 
 namespace Hyperborea;
 
-public enum ShowcaseKind { None, Npcs, Monsters, Animations }
+public enum ShowcaseKind { None, Npcs, Monsters, Animations, Cutscene }
 
 /// <summary>
 /// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in a retail zone, with clear weather at 13:00:
 /// - NPCs: the 163 ENpcBase rows only the benchmark has (looks and gear from its sheets; names aren't in the data);
 /// - Monsters: <see cref="BenchModels.Models"/>;
-/// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job.
+/// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job;
+/// - Cutscene: the body animations of the benchmark's cutscenes, each looping on a character of its body type.
 /// Benchmark files retail lacks are served while a showcase is loaded, like for the benchmark maps.
 /// </summary>
 public static unsafe class Showcase
@@ -43,10 +44,21 @@ public static unsafe class Showcase
     record Look(uint Id, int ModelChara, float Scale, byte[] Customize, ulong MainHand, byte MainDye, byte MainDye2,
         ulong OffHand, byte OffDye, byte OffDye2, (uint Model, byte Dye, byte Dye2)[] Gear, ushort Glasses0, ushort Glasses1);
 
-    record Entry(Look Look, string Name, uint Timeline);
+    /// <summary>A character and the timeline it loops; with <paramref name="Timelines"/>, it cycles through those instead, each for its Ms.</summary>
+    record Entry(Look Look, string Name, uint Timeline, uint[] Timelines = null, int[] Ms = null);
+
+    /// <summary>What a character loops: timeline <c>T[I]</c>, replayed (or, with several, the next one played) every <c>Ms[I]</c> ms.</summary>
+    class Loop(uint[] t, int[] ms)
+    {
+        public readonly uint[] T = t;
+        public readonly int[] Ms = ms;
+        public int I;
+        public long Next;
+        public uint Current => T[I];
+    }
 
     static readonly List<ushort> spawned = [];
-    static readonly Dictionary<ushort, uint> loops = [];
+    static readonly Dictionary<ushort, Loop> loops = [];
     static readonly Dictionary<ushort, string> names = [];
     static ShowcaseKind pending;
     static bool loggedState;
@@ -64,6 +76,9 @@ public static unsafe class Showcase
         return new(uint.Parse(p[0]), int.Parse(p[1]), float.Parse(p[2], CultureInfo.InvariantCulture), p[3].Split(' ').Select(byte.Parse).ToArray(),
             mh, md, md2, oh, od, od2, gear, ushort.Parse(gl[0]), ushort.Parse(gl[1]));
     }
+
+    /// <summary>The scenes that play animations: they need Penumbra (see <see cref="AddAnimationMod"/>).</summary>
+    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations or ShowcaseKind.Cutscene;
 
     static List<Entry> Entries(ShowcaseKind kind)
     {
@@ -83,6 +98,8 @@ public static unsafe class Showcase
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
                 return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
                     .. ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row))];
+            case ShowcaseKind.Cutscene:
+                return CutsceneEntries(npcs);
         }
         return [];
     }
@@ -132,22 +149,28 @@ public static unsafe class Showcase
             return;
         }
         if (traceUntil != 0 && Environment.TickCount64 > traceUntil) DumpTrace();
-        if (loops.Count == 0 || Environment.TickCount64 < nextLoop) return;
-        nextLoop = Environment.TickCount64 + 4000;
+        var now = Environment.TickCount64;
+        if (loops.Count == 0 || now < nextLoop) return;
+        nextLoop = now + 250;
         var com = ClientObjectManager.Instance();
         int drawn = 0, playing = 0;
-        foreach (var (idx, timeline) in loops)
+        foreach (var (idx, loop) in loops)
         {
             var chara = (Character*)com->GetObjectByIndex(idx);
             if (chara == null || chara->GameObject.DrawObject == null) continue;
             drawn++;
+            var replay = now >= loop.Next;
+            if (replay && loop.Next != 0 && loop.T.Length > 1) loop.I = (loop.I + 1) % loop.T.Length;
+            var timeline = loop.Current;
             if (chara->Mode != CharacterModes.AnimLock) chara->SetMode(CharacterModes.AnimLock, 0);
             if (chara->Timeline.BaseOverride != timeline) chara->Timeline.BaseOverride = (ushort)timeline;
             var seq = &chara->Timeline.TimelineSequencer;
             var active = false;
             foreach (var id in seq->TimelineIds) if (id == timeline) active = true;
             if (active) playing++;
+            if (!replay) continue;
             seq->PlayTimeline((ushort)timeline);
+            loop.Next = now + loop.Ms[loop.I];
             if (!loggedState && drawn <= 4)
             {
                 PluginLog.Information($"[Bench] showcase anim {timeline}: mode {chara->Mode}, base override {chara->Timeline.BaseOverride}, " +
@@ -155,28 +178,31 @@ public static unsafe class Showcase
             }
         }
         loggedState |= drawn > 0;
-        if (Kind == ShowcaseKind.Animations) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs." + (timelineError == null ? "" : $" ({timelineError})");
+        if (NeedsPenumbra(Kind)) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs." + (timelineError == null ? "" : $" ({timelineError})");
     }
 
     static void Spawn(ShowcaseKind kind)
     {
-        var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
+        if (kind != ShowcaseKind.Npcs && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
+        cutsceneRows.Clear();
+        cutsceneFiles.Clear();
+        var all = Entries(kind); // the cutscene's entries also fill its rows and files
+        IReadOnlyList<(uint Row, string Values)> rowValues = kind == ShowcaseKind.Cutscene ? cutsceneRows : ShowcaseData.Timelines.Select(t => (t.Row, t.Values)).ToList();
+        var noAnimations = NeedsPenumbra(kind) && !PatchTimelines(rowValues);
         string modError = null;
-        if (kind == ShowcaseKind.Animations && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod() : "Penumbra isn't loaded";
-        if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
-        var all = Entries(kind);
+        if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(kind == ShowcaseKind.Cutscene ? cutsceneFiles : null) : "Penumbra isn't loaded";
         // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
         // northwards) and turn (0 faces south, PI/2 east).
         (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) => kind switch
         {
-            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (new(-2500, 500, 0), false, MathF.PI / 2),
+            ShowcaseKind.Npcs or ShowcaseKind.Cutscene when e.Look.ModelChara == BenchModels.Giant => (new(-2500, 500, 0), false, MathF.PI / 2),
             ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (new(0, 0, -20), true, 0),
             _ => null,
         };
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
-        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations => 14f, _ => 10f };
-        var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1)));
+        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations or ShowcaseKind.Cutscene => 14f, _ => 10f };
+        var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (NeedsPenumbra(kind) ? 1.5 : 1)));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
@@ -199,7 +225,7 @@ public static unsafe class Showcase
             names[(ushort)idx] = e.Name;
             if (e.Timeline != 0)
             {
-                loops[(ushort)idx] = e.Timeline;
+                loops[(ushort)idx] = new Loop(e.Timelines ?? [e.Timeline], e.Ms ?? [4000]);
                 // As Brio's "base override": the timeline becomes the character's base animation, so it keeps playing.
                 chara->SetMode(CharacterModes.AnimLock, 0);
                 chara->Timeline.BaseOverride = (ushort)e.Timeline;
@@ -227,7 +253,7 @@ public static unsafe class Showcase
         time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
         if (kind == ShowcaseKind.Animations) StartTrace();
-        if (count == all.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
+        if (count == all.Count) Status = $"{count} {(kind == ShowcaseKind.Cutscene ? "cutscene characters" : kind.ToString().ToLowerInvariant())} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
         else if (modError != null) timelineError = modError;
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
@@ -325,7 +351,7 @@ public static unsafe class Showcase
                     indexes.Add(go->ObjectIndex);
                     lines.Add($"character {names[idx]}: object {go->ObjectIndex}, draw object {(go->DrawObject == null ? "none" : "yes")}, ready to draw {go->IsReadyToDraw()}");
                 }
-                var result = Svc.PluginInterface.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths")
+                var result = Svc.PluginInterface.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths.V5")
                     .InvokeFunc([.. indexes]);
                 for (var i = 0; i < indexes.Count && i < result.Length; i++)
                 {
@@ -396,9 +422,9 @@ public static unsafe class Showcase
 
     static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
 
-    static bool PatchTimelines()
+    /// <summary>Writes the rows (the benchmark's new row IDs; the cutscene scene reuses them with its own keys) and serves their keys.</summary>
+    static bool PatchTimelines(IReadOnlyList<(uint Row, string Values)> rows)
     {
-        if (timelineOriginals.Count == ShowcaseData.Timelines.Length) return true;
         if (timelinesFailed) return false;
         var debug = new StringBuilder();
         try
@@ -413,13 +439,13 @@ public static unsafe class Showcase
             getColumnStringHook.Enable();
 
             var failures = 0;
-            foreach (var t in ShowcaseData.Timelines)
+            foreach (var t in rows)
             {
                 var row = exd->GetRowBySheetAndRowId(sheet, t.Row);
                 if (row == null || row->Data == null) throw new Exception($"ActionTimeline row {t.Row} not found");
                 var data = (byte*)row->Data;
-                var original = new Span<byte>(data, TimelineRowSize).ToArray();
-                timelineOriginals[t.Row] = original;
+                if (!timelineOriginals.TryGetValue(t.Row, out var original))
+                    timelineOriginals[t.Row] = original = new Span<byte>(data, TimelineRowSize).ToArray();
                 var key = Key(t.Values);
                 var bytes = Encoding.UTF8.GetBytes(key + "\0");
                 var copy = Marshal.AllocHGlobal(bytes.Length); // kept for the session: the game may hold on to it
@@ -430,10 +456,10 @@ public static unsafe class Showcase
                 var back = row->GetColumnString(KeyColumn).Value;
                 var backText = back == null ? null : Marshal.PtrToStringUTF8((nint)back);
                 if (backText != key) failures++;
-                if (t.Row == ShowcaseData.Timelines[0].Row) debug.AppendLine($"row {t.Row}: [-16, +64) {Hex(data - 16, 80)}, key reads back as '{backText}'");
+                if (t.Row == rows[0].Row) debug.AppendLine($"row {t.Row}: [-16, +64) {Hex(data - 16, 80)}, key reads back as '{backText}'");
             }
-            debug.AppendLine($"{ShowcaseData.Timelines.Length - failures} of {ShowcaseData.Timelines.Length} keys read back through the game's accessor");
-            PluginLog.Information($"[Bench] ActionTimeline: {ShowcaseData.Timelines.Length} benchmark rows patched, {failures} keys don't read back");
+            debug.AppendLine($"{rows.Count - failures} of {rows.Count} keys read back through the game's accessor");
+            PluginLog.Information($"[Bench] ActionTimeline: {rows.Count} benchmark rows patched, {failures} keys don't read back");
             if (failures > 0) timelineError = $"{failures} keys don't read back (see showcase-debug.txt)";
             return true;
         }
@@ -512,7 +538,8 @@ public static unsafe class Showcase
 
     public static bool PenumbraLoaded => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == "Penumbra" && p.IsLoaded);
 
-    static string AddAnimationMod()
+    /// <param name="extra">Further game path -> disk file redirects (the cutscene scene's).</param>
+    static string AddAnimationMod(Dictionary<string, string> extra)
     {
         var map = new Dictionary<string, string>();
         foreach (var path in ShowcaseAnimationFiles.Paths)
@@ -538,6 +565,7 @@ public static unsafe class Showcase
                 if (!map.ContainsKey(other) && !Svc.Data.FileExists(other)) map[other] = disk;
             }
         }
+        if (extra != null) foreach (var (path, disk) in extra) map[path] = disk;
         try
         {
             var ec = Svc.PluginInterface.GetIpcSubscriber<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5")
@@ -558,6 +586,142 @@ public static unsafe class Showcase
         penumbraModActive = false;
         try { Svc.PluginInterface.GetIpcSubscriber<string, int, int>("Penumbra.RemoveTemporaryModAll.V5").InvokeFunc(PenumbraTag, PenumbraPriority); }
         catch (Exception e) { PluginLog.Warning($"[Bench] removing the Penumbra temporary mod failed: {e.Message}"); }
+    }
+
+    // Cutscene scene: the body animations of the benchmark's cutscenes (cut/ffxiv/benchm/*). The game only plays animations
+    // through timelines, so each gets one: one of the benchmark's ActionTimeline rows, given a key of its own, whose .tmb
+    // (made here) plays that animation by name; the cutscene's .pap is served at the path that key leads to.
+
+    /// <summary>Cutscene, body folder and model of each cutscene animation file (face and weapon ones are left out).</summary>
+    static readonly string[] CutscenePaps =
+    [
+        "benchm00810 human c0501", "benchm00810 human c0504", "benchm00810 monster m0987", "benchm00810 monster m0989",
+        "benchm00815 demihuman d1090",
+        "benchm00820 human c0301", "benchm00820 human c0401", "benchm00820 human c0901", "benchm00820 human c1601", "benchm00820 monster m0062",
+        "benchm00830 demihuman d1090", "benchm00830 human c0701", "benchm00830 human c0801",
+        "benchm00840 demihuman d1090", "benchm00840 human c0601", "benchm00840 human c0801", "benchm00840 monster m1006", "benchm00840 monster m1027",
+    ];
+
+    /// <summary>ModelChara rows for the cutscenes' monsters (m1006 is the giant: one character cycles through its animations).</summary>
+    static readonly Dictionary<string, int> CutsceneModels = new()
+    {
+        ["m0987"] = 4727, ["m0989"] = 4729, ["m0062"] = 5030, ["m1006"] = BenchModels.Giant, ["m1027"] = 5194,
+    };
+
+    static readonly List<(uint Row, string Values)> cutsceneRows = [];
+    static readonly Dictionary<string, string> cutsceneFiles = [];
+
+    /// <summary>
+    /// A minimal timeline (a benchmark limit break's, 5 entries) whose one animation entry (C010) plays <paramref name="name"/>
+    /// from the .pap for <paramref name="frames"/> frames (30 per second).
+    /// </summary>
+    static byte[] MakeTmb(string name, int frames)
+    {
+        var head = Convert.FromHexString(
+            "544D4C429F00000005000000544D444810000000010000001E000300544D414C100000006400000001000000544D41431C000000020000000000000000000000" +
+            "5600000001000000544D545218000000030000003C00000001000000000000004330313028000000040000001E0000000000000000000000000000000000F041" +
+            "2600000000000000020003000400");
+        var b = new byte[head.Length + name.Length + 1];
+        head.CopyTo(b, 0);
+        Encoding.ASCII.GetBytes(name).CopyTo(b, head.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(0x04), (uint)b.Length); // file size
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(0x18), (ushort)frames); // timeline length
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(0x6C), (uint)frames); // C010 duration
+        BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(0x7C), frames); // C010 animation end
+        return b;
+    }
+
+    /// <summary>Animation names in a .pap and their lengths in frames (from each one's own timeline).</summary>
+    static List<(string Name, int Frames)> ReadPap(byte[] d)
+    {
+        var list = new List<(string, int)>();
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(8));
+        var info = (int)BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(0x0E));
+        var timelines = (int)BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(0x16));
+        var at = timelines;
+        for (var i = 0; i < count; i++)
+        {
+            var raw = d.AsSpan(info + i * 0x28, 32);
+            var end = raw.IndexOf((byte)0);
+            var name = Encoding.ASCII.GetString(end < 0 ? raw : raw[..end]);
+            var frames = 150;
+            at = at < 0 ? -1 : d.AsSpan(at).IndexOf("TMLB"u8) is var off and >= 0 ? at + off : -1;
+            if (at >= 0 && at + 0x1A <= d.Length)
+            {
+                frames = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(at + 0x18));
+                at += (int)BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at + 4));
+            }
+            list.Add((name, Math.Max(frames, 1)));
+        }
+        return list;
+    }
+
+    /// <summary>Body folder of a human's customize data: c0801 for a Miqo'te woman, c0504 for an Elezen boy.</summary>
+    static string Body(byte[] c)
+    {
+        var code = c[0] switch { 1 => c[4] == 2 ? 3 : 1, 2 => 5, 3 => 11, 4 => 7, 5 => 9, 6 => 13, 7 => 15, 8 => 17, _ => 1 } + c[1];
+        return $"c{code:D2}{(c[2] == 4 ? "04" : "01")}";
+    }
+
+    /// <summary>Someone with the body: a benchmark NPC if one has it, else Hildibrand's outfit on a plain face of that body.</summary>
+    static Look LookFor(string folder, string model, List<Look> npcs)
+    {
+        if (folder == "demihuman") return Parse(ShowcaseData.D1090);
+        if (folder == "monster") return new Look(0, CutsceneModels[model], 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0);
+        if (model == "c0801") return Parse(ShowcaseData.Visna);
+        var npc = npcs.FirstOrDefault(n => n.ModelChara == 0 && Body(n.Customize) == model);
+        if (npc != null) return npc;
+        var look = Parse(ShowcaseData.Reaper);
+        var c = (byte[])look.Customize.Clone();
+        var number = int.Parse(model[1..3]);
+        var gender = (number + 1) % 2; // odd: male, even: female
+        var race = (number - gender) switch { 1 or 3 => 1, 5 => 2, 7 => 4, 9 => 5, 11 => 3, 13 => 6, 15 => 7, _ => 8 };
+        c[0] = (byte)race;
+        c[1] = (byte)gender;
+        c[2] = (byte)(model.EndsWith("04") ? 4 : 1);
+        c[4] = (byte)(number - gender == 3 ? 2 : race * 2 - 1);
+        c[5] = 1; // face
+        c[6] = 1; // hairstyle
+        return look with { Customize = c };
+    }
+
+    /// <summary>One character per cutscene animation; fills <see cref="cutsceneRows"/> and <see cref="cutsceneFiles"/>.</summary>
+    static List<Entry> CutsceneEntries(List<Look> npcs)
+    {
+        var entries = new List<Entry>();
+        // Each row gets the values of a benchmark row that plays a plain body animation (mon_sp006_bm), with its own key.
+        var template = ShowcaseData.Timelines.First(t => Key(t.Values) == "mon_sp/m7102/mon_sp006_bm").Values.Split(',');
+        var free = new Queue<uint>(ShowcaseData.Timelines.Select(t => t.Row));
+        var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
+        Directory.CreateDirectory(tmbDir);
+        foreach (var spec in CutscenePaps)
+        {
+            var (cut, folder, model) = spec.Split(' ') is var p ? (p[0], p[1], p[2]) : default;
+            var pap = $"cut/ffxiv/benchm/{cut}/animation/{folder}/{model}/pap/{cut}_{model}.pap";
+            var disk = Bench.ServeFile(pap);
+            if (disk == null) { PluginLog.Warning($"[Bench] cutscene showcase: {pap} not in the benchmark"); continue; }
+            var look = LookFor(folder, model, npcs);
+            var cycle = new List<(uint Row, int Ms, string Name)>();
+            foreach (var (name, frames) in ReadPap(File.ReadAllBytes(disk)))
+            {
+                if (free.Count == 0) break;
+                var row = free.Dequeue();
+                var key = $"cutscene_bm/{name}_{model}";
+                var values = (string[])template.Clone();
+                values[6] = key;
+                cutsceneRows.Add((row, string.Join(",", values)));
+                var tmb = Path.Combine(tmbDir, $"{name}_{model}.tmb");
+                File.WriteAllBytes(tmb, MakeTmb(name, frames));
+                cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
+                cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = disk;
+                var ms = frames * 1000 / 30 + 1000; // the whole animation, then a second's pause
+                if (model == "m1006") cycle.Add((row, ms, name));
+                else entries.Add(new Entry(look, $"{name} ({model})", row, Ms: [ms]));
+            }
+            if (cycle.Count > 0)
+                entries.Add(new Entry(look, $"{model}: {cycle.Count} cutscene animations in turn", cycle[0].Row, [.. cycle.Select(x => x.Row)], [.. cycle.Select(x => x.Ms)]));
+        }
+        return entries;
     }
 
     public static void Dispose()

@@ -35,6 +35,7 @@ public static unsafe class Bench
         new("[Showcase] NPCs", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Npcs),
         new("[Showcase] Monsters", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Monsters),
         new("[Showcase] Animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Animations),
+        new("[Showcase] Cutscene animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Cutscene),
     ];
 
     /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>

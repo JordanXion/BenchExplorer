@@ -25,11 +25,13 @@ The benchmark doesn't include most NPC/enemy data, most appearances are placehol
 The "Overlay" section draws the map's areas from its layout data: FATE zones, hunt, gimmick and gathering spawn areas,
 quest areas and more
 
-Three "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill an open spot with grids of what the benchmark
+Four "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill an open spot with grids of what the benchmark
 ships: its 163 new NPCs (looks and gear from its sheets), its monster models, and its 60 new animations, each looping on the
 benchmark character of that job (the new zephyr and bastion jobs included). The player character's look isn't in the data,
-so its reaper animations play on Hildibrand in the benchmark player's outfit. The animation grid needs Penumbra (the benchmark's body
-animations are handed to it as a temporary mod while the grid is loaded).
+so its reaper animations play on Hildibrand in the benchmark player's outfit. A fourth grid plays the body animations of the
+benchmark's cutscenes, each on a character of its body type (cutscene animations move in the cutscene's space, so some drift
+off their spot). The animation grids need Penumbra (the benchmark's body animations are handed to it as a temporary mod while
+a grid is loaded).
 
 Based on Hyperborea.
 

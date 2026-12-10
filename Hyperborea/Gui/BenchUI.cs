@@ -33,7 +33,7 @@ public static class BenchUI
             for (var i = 0; i < Bench.Scenes.Length; i++)
             {
                 // The animation grid needs Penumbra to load the benchmark's body animations.
-                var needsPenumbra = Bench.Scenes[i].Showcase == ShowcaseKind.Animations && !Showcase.PenumbraLoaded;
+                var needsPenumbra = Showcase.NeedsPenumbra(Bench.Scenes[i].Showcase) && !Showcase.PenumbraLoaded;
                 if (needsPenumbra && selected == i) selected = 0;
                 if (needsPenumbra) ImGui.BeginDisabled();
                 if (ImGui.RadioButton(Bench.Scenes[i].Name, selected == i)) selected = i;
@@ -43,7 +43,7 @@ public static class BenchUI
                 {
                     ImGui.SameLine();
                     ImGuiEx.Text(EColor.RedBright, "Needs Penumbra");
-                    ImGuiEx.Tooltip("The animation map needs Penumbra: the game loads body animations through code only Penumbra can redirect.\nInstall and enable Penumbra to use it.");
+                    ImGuiEx.Tooltip("The animation maps need Penumbra: the game loads body animations through code only Penumbra can redirect.\nInstall and enable Penumbra to use it.");
                 }
             }
             var scene = Bench.Scenes[selected];
