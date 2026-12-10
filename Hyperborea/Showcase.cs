@@ -1216,22 +1216,30 @@ public static unsafe class Showcase
         public int Samples, Drawn, Models, Playing, Nan, Collapsed;
         public float Farthest;
         public HashSet<string> Keys = [];
+        public HashSet<string> MissingParts = [];
         public bool Giant;
+        public nint Address;
     }
 
     static readonly Dictionary<(int, ushort), AuditResult> audit = [];
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> auditResolved = new();
 
+    /// <summary>Model, skeleton and animation files Penumbra resolved per character (game path, and where it came from).</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, System.Collections.Concurrent.ConcurrentDictionary<string, byte>> auditFiles = new();
+
     static void OnAuditResolved(nint obj, string gamePath, string fullPath)
     {
         if (gamePath.EndsWith(".pap") || gamePath.EndsWith(".tmb")) auditResolved.TryAdd(gamePath, 0);
+        if (gamePath.EndsWith(".mdl") || gamePath.EndsWith(".sklb") || gamePath.EndsWith(".pap") || gamePath.EndsWith(".atch") || gamePath.EndsWith(".imc"))
+            auditFiles.GetOrAdd(obj, _ => new()).TryAdd(gamePath == fullPath ? gamePath : $"{gamePath} <- {fullPath}", 0);
     }
 
     public static void StartAudit()
     {
-        if (Kind != ShowcaseKind.Animations || Categories.Count == 0 || AuditRunning) return;
+        if (Kind == ShowcaseKind.None || Kind == ShowcaseKind.Animations && Categories.Count == 0 || AuditRunning) return;
         audit.Clear();
         auditResolved.Clear();
+        auditFiles.Clear();
         try
         {
             // Its own handler: the load trace unsubscribes its one 20 s after the map loads.
@@ -1241,7 +1249,7 @@ public static unsafe class Showcase
         catch (Exception e) { PluginLog.Warning($"[Bench] Penumbra resolve event: {e.Message}"); }
         auditReturnTo = Category;
         auditCategory = 0;
-        ShowCategory(0);
+        AuditShow(0);
         auditSince = Environment.TickCount64;
         auditSamples = 0;
     }
@@ -1249,15 +1257,15 @@ public static unsafe class Showcase
     static void AuditTick()
     {
         if (!AuditRunning) return;
-        if (Kind != ShowcaseKind.Animations) { auditCategory = -1; AuditStatus = "Audit stopped: the map was unloaded."; return; }
+        if (Kind == ShowcaseKind.None) { auditCategory = -1; AuditStatus = "Audit stopped: the map was unloaded."; return; }
         var elapsed = Environment.TickCount64 - auditSince;
-        AuditStatus = $"Auditing {Categories[auditCategory].Name} ({auditCategory + 1} of {Categories.Count})...";
+        AuditStatus = $"Auditing {AuditName(auditCategory)} ({auditCategory + 1} of {AuditCount})...";
         if (elapsed < AuditWaitMs + auditSamples * AuditSampleMs) return;
         AuditSample();
         if (++auditSamples < AuditSampleCount) return;
-        if (++auditCategory < Categories.Count)
+        if (++auditCategory < AuditCount)
         {
-            ShowCategory(auditCategory);
+            AuditShow(auditCategory);
             auditSince = Environment.TickCount64;
             auditSamples = 0;
             return;
@@ -1265,31 +1273,59 @@ public static unsafe class Showcase
         auditCategory = -1;
         try { resolvedEvent?.Unsubscribe(OnAuditResolved); } catch { }
         WriteAudit();
-        ShowCategory(auditReturnTo);
+        if (Kind == ShowcaseKind.Animations) ShowCategory(auditReturnTo);
+    }
+
+    // The animation map is audited category by category; the others as their one grid (respawned, so their loads are seen).
+    static int AuditCount => Kind == ShowcaseKind.Animations ? Categories.Count : 1;
+    static string AuditName(int c) => Kind == ShowcaseKind.Animations ? Categories[c].Name : Kind.ToString();
+
+    static void AuditShow(int c)
+    {
+        if (Kind == ShowcaseKind.Animations) { ShowCategory(c); return; }
+        var com = ClientObjectManager.Instance();
+        foreach (var idx in spawned)
+            if (com->GetObjectByIndex(idx) != null) com->DeleteObjectByIndex(idx, 0);
+        spawned.Clear();
+        loops.Clear();
+        names.Clear();
+        SpawnGrid(Entries(Kind), Kind, null);
     }
 
     static void AuditSample()
     {
         var com = ClientObjectManager.Instance();
-        foreach (var (idx, loop) in loops)
+        foreach (var idx in spawned)
         {
             if (idx == browserSlot) continue;
+            loops.TryGetValue(idx, out var loop);
             if (!audit.TryGetValue((auditCategory, idx), out var r))
             {
-                audit[(auditCategory, idx)] = r = new AuditResult { Category = Categories[auditCategory].Name, Name = names.GetValueOrDefault(idx, "?") };
-                foreach (var t in loop.T) r.Keys.Add(ClientKey(t));
+                audit[(auditCategory, idx)] = r = new AuditResult { Category = AuditName(auditCategory), Name = names.GetValueOrDefault(idx, "?") };
+                if (loop != null) foreach (var t in loop.T) r.Keys.Add(ClientKey(t));
             }
             r.Samples++;
             var chara = (Character*)com->GetObjectByIndex(idx);
-            if (chara == null || chara->GameObject.DrawObject == null) continue;
+            if (chara == null) continue;
+            r.Address = (nint)chara;
+            if (chara->GameObject.DrawObject == null) continue;
             r.Drawn++;
+            // Gear and weapons the character should have but whose model isn't there.
+            var dd = &chara->DrawData;
+            var cbase = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)chara->GameObject.DrawObject;
+            string[] slotNames = ["head", "body", "hands", "legs", "feet"];
+            for (var s = 0; s < 5 && s < cbase->SlotCount; s++)
+                if (dd->EquipmentModelIds[s].Id != 0 && cbase->Models[s] == null) r.MissingParts.Add(slotNames[s]);
+            if (dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).ModelId.Id != 0 && dd->Weapon(DrawDataContainer.WeaponSlot.MainHand).DrawData.DrawObject == null) r.MissingParts.Add("main weapon");
+            if (dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).ModelId.Id != 0 && dd->Weapon(DrawDataContainer.WeaponSlot.OffHand).DrawData.DrawObject == null) r.MissingParts.Add("offhand");
             r.Giant = chara->ModelContainer.ModelCharaId == BenchModels.Giant;
             var cb = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)chara->GameObject.DrawObject;
             var models = 0;
             for (var i = 0; i < cb->SlotCount; i++) if (cb->Models[i] != null) models++;
             if (models > 0 || cb->HasModelInSlotLoaded != 0) r.Models++;
-            foreach (var id in chara->Timeline.TimelineSequencer.TimelineIds)
-                if (id != 0 && loop.T.Contains(id)) { r.Playing++; break; }
+            if (loop != null)
+                foreach (var id in chara->Timeline.TimelineSequencer.TimelineIds)
+                    if (id != 0 && loop.T.Contains(id)) { r.Playing++; break; }
             var sk = cb->Skeleton;
             if (sk == null || sk->PartialSkeletonCount == 0) continue;
             var pose = sk->PartialSkeletons[0].GetHavokPose(0);
@@ -1318,7 +1354,8 @@ public static unsafe class Showcase
             var problems = new List<string>();
             if (r.Drawn == 0) problems.Add("no model (no draw object)");
             else if (r.Models == 0) problems.Add("no model parts loaded");
-            if (r.Drawn > 0 && r.Playing == 0) problems.Add("animation never playing");
+            if (r.Drawn > 0 && r.Keys.Count > 0 && r.Playing == 0) problems.Add("animation never playing");
+            if (r.MissingParts.Count > 0) problems.Add("no model for " + string.Join(", ", r.MissingParts));
             if (r.Nan > 0) problems.Add("broken bones (NaN)");
             if (r.Collapsed > 0) problems.Add("collapsed pose (zero-size bones)");
             if (!r.Giant && r.Farthest > 10) problems.Add($"body moves {r.Farthest:0} yalms away");
@@ -1329,10 +1366,16 @@ public static unsafe class Showcase
                 var file = key[(key.LastIndexOf('/') + 1)..];
                 if (!paths.Any(p => p.EndsWith(".pap") && p.Contains(file))) problems.Add($"{file}.pap not loaded");
             }
-            lines.Add((problems.Count > 0, $"{(problems.Count > 0 ? "FAIL" : "ok  ")}  [{r.Category}] {r.Name}" + (problems.Count > 0 ? ": " + string.Join("; ", problems) : "")));
+            var line = $"{(problems.Count > 0 ? "FAIL" : "ok  ")}  [{r.Category}] {r.Name}" + (problems.Count > 0 ? ": " + string.Join("; ", problems) : "");
+            // For the failures, what the character did load (no files at all: it never got as far as loading).
+            if (problems.Count > 0 && Kind != ShowcaseKind.Animations)
+                line += auditFiles.TryGetValue(r.Address, out var files) && !files.IsEmpty
+                    ? "\n" + string.Join("\n", files.Keys.Order().Select(f => "        " + f))
+                    : "\n        (no files resolved for it)";
+            lines.Add((problems.Count > 0, line));
         }
         var fails = lines.Count(l => l.Fail);
-        var text = $"Animations audit, {DateTime.Now:yyyy-MM-dd HH:mm}: {fails} of {lines.Count} characters fail.\n" +
+        var text = $"{Kind} audit, {DateTime.Now:yyyy-MM-dd HH:mm}: {fails} of {lines.Count} characters fail.\n" +
             "Checks: model created, animation playing, its .tmb/.pap loaded (Penumbra), no broken or collapsed bones, body stays near its spot.\n" +
             "Passing doesn't prove it shows: a missing weapon or material wouldn't be caught.\n\n" +
             string.Join("\n", lines.OrderByDescending(l => l.Fail).ThenBy(l => l.Text).Select(l => l.Text)) + "\n";

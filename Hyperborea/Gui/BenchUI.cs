@@ -123,9 +123,9 @@ public static class BenchUI
             if (ImGui.CollapsingHeader("Debug"))
             {
                 if (ImGui.Checkbox("Log every redirect and disk read", ref C.BenchVerboseLog)) ECommons.Configuration.EzConfig.Save();
-                var canAudit = Bench.Active && Showcase.Kind == ShowcaseKind.Animations && !Showcase.AuditRunning;
+                var canAudit = Bench.Active && Showcase.Kind != ShowcaseKind.None && !Showcase.AuditRunning;
                 if (!canAudit) ImGui.BeginDisabled();
-                if (ImGui.Button("Animations Audit")) Showcase.StartAudit();
+                if (ImGui.Button($"{(Showcase.Kind == ShowcaseKind.None ? "Animations" : Showcase.Kind.ToString())} Audit###audit")) Showcase.StartAudit();
                 if (!canAudit) ImGui.EndDisabled();
                 ImGuiEx.Tooltip("Steps through every grid category of the Animations map (about 15 s each) and writes which characters\nfail the checks for a model that won't show to showcase-audit.txt in the plugin's config folder.\nNeeds the Animations map loaded.");
                 if (!Showcase.AuditStatus.IsNullOrEmpty()) ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, Showcase.AuditStatus);
