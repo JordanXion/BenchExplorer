@@ -20,6 +20,7 @@ The benchmark doesn't include NPC or enemy data, so everything you see stands in
 - NPCs in quest layers get a quest marker and the quest layer name as title (`<Quest EveRmc105>`). Which NPC actually gives
   a quest is unknown.
 - On the debug maps, mobs are shown as monsters, one species per mob type, named `Enemy 20177` or `FATE Enemy 20687`.
+  Their hunt spawn areas each show a behemoth (`Hunt Mob 12846460`).
 
 These can be toggled under "NPCs and mobs".
 

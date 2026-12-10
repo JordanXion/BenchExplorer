@@ -14,7 +14,7 @@ namespace Hyperborea;
 /// Real in-game nameplates:
 /// - debug mob placeholders (EventNPCs showing a monster species, see <see cref="Placeholders.Mobs"/>): those ENpcBase rows have
 ///   no name, so the client object's own name is set ("Enemy 20177"), they're made targetable, and the nameplate
-///   is coloured like a hostile enemy's (FATE enemies orange);
+///   is coloured like a hostile enemy's (FATE enemies orange); hunt spawn areas show a behemoth ("Hunt Mob 12345678");
 /// - benchmark NPCs: named "NPC 1060913"; in quest layers, the game's own quest marker and "&lt;Quest EveRmc105&gt;" as title.
 /// </summary>
 public static unsafe class Nameplates
@@ -69,9 +69,12 @@ public static unsafe class Nameplates
         {
             if (obj.ObjectKind != ObjectKind.EventNpc) continue;
             var go = (GameObjectStruct*)obj.Address;
-            if (Bench.MobNames.TryGetValue(obj.BaseId, out var mob))
+            string mobName = null;
+            if (Bench.MobNames.TryGetValue(obj.BaseId, out var mob)) mobName = mob.Name;
+            else if (obj.BaseId == Placeholders.HuntMob && Bench.FindHuntMob(obj.Position) is { } hunt) mobName = $"Hunt Mob {hunt.InstanceId}";
+            if (mobName != null)
             {
-                var want = C.BenchMobNames ? mob.Name : "";
+                var want = C.BenchMobNames ? mobName : "";
                 if (obj.Name.TextValue != want) SetName(go, want);
                 if (!go->TargetableStatus.HasFlag(ObjectTargetableFlags.IsTargetable)) go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
                 continue;
@@ -94,10 +97,11 @@ public static unsafe class Nameplates
         {
             var obj = h.GameObject;
             if (obj == null || obj.ObjectKind != ObjectKind.EventNpc) continue;
-            if (Bench.MobNames.TryGetValue(obj.BaseId, out var mob))
+            var isMob = Bench.MobNames.TryGetValue(obj.BaseId, out var mob);
+            if (isMob || (obj.BaseId == Placeholders.HuntMob && Bench.HuntMobs.Count > 0))
             {
                 if (!C.BenchMobNames) continue;
-                var fate = mob.Name.StartsWith("FATE");
+                var fate = isMob && mob.Name.StartsWith("FATE");
                 h.TextColor = fate ? FateText : EnemyText;
                 h.EdgeColor = fate ? FateEdge : EnemyEdge;
                 continue;

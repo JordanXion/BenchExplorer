@@ -511,6 +511,9 @@ public static class Placeholders
         (1008496, "hanuman langur"),
     ];
 
+    /// <summary>Behemoth (unnamed ENpc, a model variant retail enemies use), shown at the debug maps' hunt spawn areas.</summary>
+    public const uint HuntMob = 1007234;
+
     /// <summary>Fallback for NPCs not in the map's planevent.lgb: a story NPC chosen from the benchmark ID; stable across loads.</summary>
     public static uint StoryNpcFor(uint benchId) => StoryNpcs[(int)(Mix(benchId) % (uint)StoryNpcs.Length)];
 

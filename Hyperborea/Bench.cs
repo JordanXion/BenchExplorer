@@ -150,6 +150,7 @@ public static unsafe class Bench
         debugPacks = scene.Debug;
         mobRanks.Clear();
         MobNames.Clear();
+        HuntMobs.Clear();
         PlacedNpcs.Clear();
         npcAppearance.Clear();
         repeatedNpc = null;
@@ -260,6 +261,18 @@ public static unsafe class Bench
     static readonly Dictionary<string, Dictionary<uint, int>> mobRanks = [];
     /// <summary>Placeholder ENpcBase ID -> name to show and the benchmark mob (BNpcBase) ID it stands for, on the loaded map.</summary>
     public static readonly Dictionary<uint, (string Name, uint BenchId)> MobNames = [];
+    /// <summary>Hunt spawn areas (PopRanges in LVD_mobhunt layers) on the loaded debug map; each shows a behemoth.</summary>
+    public record HuntMob(Vector3 Position, uint InstanceId);
+    public static readonly List<HuntMob> HuntMobs = [];
+
+    public static HuntMob FindHuntMob(Vector3 position)
+    {
+        foreach (var h in HuntMobs)
+            if (Vector3.DistanceSquared(h.Position, position) < 1f) return h;
+        return null;
+    }
+
+    static bool IsHuntLayer(string layer) => layer.Contains("mobhunt", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// An unknown-to-retail EventNPC placed in the loaded map's planevent.lgb, with the quest layer (QST_*) it is in, if any.
@@ -328,6 +341,8 @@ public static unsafe class Bench
             if (d == null || !IsLgb(d)) continue;
             ForEachInstance(d, (inst, layer) =>
             {
+                if (BitConverter.ToInt32(d, inst) == 40 && IsHuntLayer(layer))
+                    HuntMobs.Add(new(new(BitConverter.ToSingle(d, inst + 12), BitConverter.ToSingle(d, inst + 16), BitConverter.ToSingle(d, inst + 20)), BitConverter.ToUInt32(d, inst + 4)));
                 if (BitConverter.ToInt32(d, inst) != 9) return;
                 var id = BitConverter.ToUInt32(d, inst + 0x30);
                 ids.Add(id);
@@ -383,6 +398,7 @@ public static unsafe class Bench
             for (var i = 0; i < layerCount; i++)
             {
                 var layer = layers + I32(layers + 4 * i);
+                var layerName = Str(layer + I32(layer + 4));
                 var list = layer + I32(layer + 8); // array of instance offsets, relative to the array
                 var count = I32(layer + 12);
                 var kept = 0;
@@ -413,7 +429,16 @@ public static unsafe class Bench
                         removed++;
                         continue;
                     }
-                    if (mob)
+                    if (convertMobs && type == 40 && IsHuntLayer(layerName))
+                    {
+                        // Hunt spawn area (PopRange, 320 bytes: larger than an EventNPC) -> behemoth EventNPC at its centre.
+                        W32(inst, 8);
+                        W32(inst + 0x30, (int)Placeholders.HuntMob);
+                        d.AsSpan(0x34 + inst, 0x30).Clear(); // rest of the NPC fields: no weather/time limits, no AI, no route
+                        for (var k = 0; k < 3; k++) BitConverter.TryWriteBytes(d.AsSpan(inst + 0x24 + 4 * k, 4), 1f); // scale 1
+                        mobCount++;
+                    }
+                    else if (mob)
                     {
                         W32(inst, 8);
                         W32(inst + 0x30, (int)Placeholders.Mobs[ranks.GetValueOrDefault(baseId) % Placeholders.Mobs.Length].Id);
