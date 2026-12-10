@@ -92,13 +92,25 @@ public static unsafe class Showcase
                 return npcs.Select(x => new Entry(x, $"NPC {x.Id}", 0)).ToList();
             case ShowcaseKind.Monsters:
                 // m1006 (the giant) too, if the benchmark rows went in: it stands on its own, as on every map (SpawnGrid).
-                return BenchModels.Models.Append(BenchModels.Patched ? BenchModels.Giant : -1).Where(m => m >= 0).Distinct()
-                    .Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)).ToList();
+                return [.. BenchModels.Models.Append(BenchModels.Patched ? BenchModels.Giant : -1).Where(m => m >= 0).Distinct()
+                    .Select(m => new Entry(new Look(0, m, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0), ModelName(m), 0)),
+                    .. Birds().Select(b => new Entry(b.Look, $"d1090 bird, {b.Colour} (ModelChara {b.Look.ModelChara})", 0))];
         }
         return [];
     }
 
-    /// <summary>The 60 new ActionTimeline rows on the benchmark characters of their jobs (two retail controls first).</summary>
+    /// <summary>
+    /// The bird (demihuman d1090, the zephyr's) in its two colours: ModelChara 4970 (variant 2, pink: Visna's in the benchmark)
+    /// and 4969 (variant 1, blue).
+    /// </summary>
+    static IEnumerable<(Look Look, string Colour)> Birds()
+    {
+        var bird = Parse(ShowcaseData.D1090);
+        yield return (bird with { ModelChara = 4970 }, "pink");
+        yield return (bird with { ModelChara = 4969 }, "blue");
+    }
+
+    /// <summary>The 60 new ActionTimeline rows on the benchmark characters of their jobs.</summary>
     static List<Entry> ActionEntries(List<Look> npcs)
     {
         {
@@ -106,11 +118,10 @@ public static unsafe class Showcase
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
                 byId[1059565] = Parse(ShowcaseData.Visna);
-                PlanLimitBreak();
-                var plainVisna = byId[1059565] with { ModelChara = 0 };
-                return [.. ShowcaseData.Timelines.Select(t => limitBreak.TryGetValue(Key(t.Values), out var lb)
-                        ? new Entry(plainVisna, $"{Key(t.Values)} = {lb.Shot}", t.Row, Ms: [lb.Ms])
-                        : new Entry(byId[t.Actor], Key(t.Values), t.Row))];
+                // The bird (d1090) plays its rows in both colours.
+                return [.. ShowcaseData.Timelines.SelectMany(t => t.Actor == 0
+                    ? Birds().Select(b => new Entry(b.Look, $"{Key(t.Values)} ({b.Colour})", t.Row))
+                    : [new Entry(byId[t.Actor], Key(t.Values), t.Row)])];
         }
     }
 
@@ -150,12 +161,6 @@ public static unsafe class Showcase
     /// </summary>
     static List<(uint Row, string Values)> AnimationRows() => ShowcaseData.Timelines.Select(t =>
     {
-        if (limitBreak.TryGetValue(Key(t.Values), out var lb))
-        {
-            var c = PlainTemplate();
-            c[6] = lb.Key;
-            return (t.Row, string.Join(",", c));
-        }
         if (!Key(t.Values).Contains("mko")) return (t.Row, t.Values);
         var v = t.Values.Split(',');
         v[8] = "0";
@@ -830,45 +835,7 @@ public static unsafe class Showcase
         return look with { Customize = c };
     }
 
-    /// <summary>
-    /// Zephyr's limit break: the benchmark has its timelines but not their animations (cbbm_lbk_rcb_*), which only exist baked
-    /// into the zephyr cutscene (benchm00840) on Visna's body. Its slots play candidate shots instead, so the right one can be found.
-    /// </summary>
-    static readonly (string Key, string Shot)[] LimitBreakShots =
-    [
-        ("limitbreak/lbk_zephyr_start_bm", "b_benchm00840_05a"),
-        ("limitbreak/lbk_zephyr_loop_bm", "b_benchm00840_33a"),
-        ("limitbreak/lbk_zephyr_lv3_bm", "b_benchm00840_10a"),
-    ];
-
-    /// <summary>Timeline key -> the stand-in timeline key, its loop time and the shot (filled by <see cref="PlanLimitBreak"/>).</summary>
-    static readonly Dictionary<string, (string Key, int Ms, string Shot)> limitBreak = [];
-
     static string[] PlainTemplate() => ShowcaseData.Timelines.First(t => Key(t.Values) == "mon_sp/m7102/mon_sp006_bm").Values.Split(',');
-
-    static void PlanLimitBreak()
-    {
-        limitBreak.Clear();
-        foreach (var (key, shot) in LimitBreakShots)
-            if (AddCutsceneShot("benchm00840", "human", "c0801", shot) is var (standIn, ms)) limitBreak[key] = (standIn, ms, shot);
-    }
-
-    /// <summary>Serves one cutscene animation under a timeline key of its own (tmb and pap, in <see cref="cutsceneFiles"/>).</summary>
-    static (string Key, int Ms)? AddCutsceneShot(string cut, string folder, string model, string shot)
-    {
-        var disk = Bench.ServeFile($"cut/ffxiv/benchm/{cut}/animation/{folder}/{model}/pap/{cut}_{model}.pap");
-        if (disk == null) return null;
-        var anim = ReadPap(File.ReadAllBytes(disk)).FirstOrDefault(a => a.Name == shot);
-        if (anim.Name == null) return null;
-        var key = $"cutscene_bm/{shot}_{model}";
-        var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
-        Directory.CreateDirectory(tmbDir);
-        var tmb = Path.Combine(tmbDir, $"{shot}_{model}.tmb");
-        File.WriteAllBytes(tmb, MakeTmb(shot, anim.Frames));
-        cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
-        cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = disk;
-        return (key, anim.Frames * 1000 / 30 + 1000);
-    }
 
     /// <summary>One character per cutscene animation; fills <see cref="cutsceneRows"/> and <see cref="cutsceneFiles"/>.</summary>
     static List<Entry> CutsceneEntries(List<Look> npcs)
