@@ -45,7 +45,7 @@ public static unsafe class Showcase
         ulong OffHand, byte OffDye, byte OffDye2, (uint Model, byte Dye, byte Dye2)[] Gear, ushort Glasses0, ushort Glasses1);
 
     /// <summary>A character and the timeline it loops; with <paramref name="Timelines"/>, it cycles through those instead, each for its Ms.</summary>
-    record Entry(Look Look, string Name, uint Timeline, uint[] Timelines = null, int[] Ms = null, bool Drawn = false);
+    record Entry(Look Look, string Name, uint Timeline, uint[] Timelines = null, int[] Ms = null, bool Drawn = false, bool Stacked = false);
 
     /// <summary>What a character loops: timeline <c>T[I]</c>, replayed (or, with several, the next one played) every <c>Ms[I]</c> ms.</summary>
     class Loop(uint[] t, int[] ms)
@@ -309,11 +309,15 @@ public static unsafe class Showcase
             : null;
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
+        // Grid spots: a Stacked entry stands on the one before it (the limit break's bird, with Visna, as in the cutscene).
+        var spots = new int[entries.Count];
+        var spotCount = 0;
+        for (var i = 0; i < entries.Count; i++) spots[i] = entries[i].Stacked && i > 0 ? spots[i - 1] : spotCount++;
         var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations => 14f, _ => 10f };
         // The limit break stands in one line (its pieces in order, then the whole).
-        var columns = category == "Limit break" ? Math.Max(1, entries.Count)
-            : Math.Max(1, (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1))));
-        var rows = (int)Math.Ceiling(entries.Count / (double)columns);
+        var columns = category == "Limit break" ? Math.Max(1, spotCount)
+            : Math.Max(1, (int)Math.Ceiling(Math.Sqrt(spotCount * (kind == ShowcaseKind.Animations ? 1.5 : 1))));
+        var rows = (int)Math.Ceiling(spotCount / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
         var com = ClientObjectManager.Instance();
@@ -330,7 +334,7 @@ public static unsafe class Showcase
             var special = Special(e);
             var pos = special is var (offset, behind, _)
                 ? Center + offset - (behind ? new Vector3(0, 0, depth / 2) : Vector3.Zero)
-                : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
+                : new Vector3(Center.X - width / 2 + spots[i] % columns * spacing, Center.Y, Center.Z + depth / 2 - spots[i] / columns * spacing);
             Setup(chara, e, pos, category == JobActions || e.Drawn, special?.Turn ?? 0);
             names[(ushort)idx] = e.Name;
             if (e.Timeline != 0 && !noAnimations)
@@ -795,7 +799,8 @@ public static unsafe class Showcase
             entries.Add(new Entry(visna, "Limit break, whole: " + string.Join(" > ", visnaPieces.Select(p => p.Piece)), visnaPieces[0].Row,
                 [.. visnaPieces.Select(p => p.Row)], [.. visnaPieces.Select(p => p.Ms)], true));
             if (pieces.FirstOrDefault(p => p.Piece == "bird") is { Row: not 0 } b)
-                entries.Add(new Entry(bird, "Limit break, whole: bird", b.Row, Ms: [visnaPieces.Sum(p => p.Ms)]));
+                // On Visna's spot (cutscene animations share the cutscene's origin), replayed once per her cycle, from its start.
+                entries.Add(new Entry(bird, "Limit break, whole: bird", b.Row, Ms: [visnaPieces.Sum(p => p.Ms)], Stacked: true));
         }
         return entries;
     }
