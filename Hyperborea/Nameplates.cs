@@ -7,6 +7,7 @@ using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 using ObjectTargetableFlags = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectTargetableFlags;
 using GameObjectStruct = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using CharacterStruct = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace Hyperborea;
 
@@ -39,6 +40,8 @@ public static unsafe class Nameplates
     public static void Reset()
     {
         matched.Clear();
+        matchedObjects.Clear();
+        redrawing.Clear();
         originalNames.Clear();
     }
 
@@ -77,17 +80,57 @@ public static unsafe class Nameplates
                 var want = C.BenchMobNames ? mobName : "";
                 if (obj.Name.TextValue != want) SetName(go, want);
                 if (!go->TargetableStatus.HasFlag(ObjectTargetableFlags.IsTargetable)) go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
+                if (C.BenchMobModels && Bench.MobModels.TryGetValue(obj.BaseId, out var model)) SwapModel(obj.GameObjectId, (CharacterStruct*)go, model);
                 continue;
             }
+            if (Placeholders.IsEventObjectNpc(obj.BaseId)) continue; // event objects, below
             var n = Placed(obj);
             if (n == null) continue;
-            var current = obj.Name.TextValue;
-            if (!originalNames.ContainsKey(obj.GameObjectId)) originalNames[obj.GameObjectId] = current;
-            var name = C.BenchNpcIdNames ? $"NPC {n.BenchId}" : originalNames[obj.GameObjectId];
-            if (current != name) SetName(go, name);
+            Rename(obj, go, $"NPC {n.BenchId}");
             var icon = QuestIcon(n);
             if (go->NamePlateIconId != icon) go->NamePlateIconId = icon;
         }
+        foreach (var obj in Svc.Objects)
+        {
+            if (obj.ObjectKind != ObjectKind.EventNpc || !Placeholders.IsEventObjectNpc(obj.BaseId)) continue;
+            if (!matchedObjects.TryGetValue(obj.GameObjectId, out var id)) matchedObjects[obj.GameObjectId] = id = Bench.FindPlacedObject(obj.Position);
+            if (id is not uint benchId) continue;
+            var go = (GameObjectStruct*)obj.Address;
+            Rename(obj, go, $"EventObject {benchId}");
+            if (!go->TargetableStatus.HasFlag(ObjectTargetableFlags.IsTargetable)) go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
+            SwapModel(obj.GameObjectId, (CharacterStruct*)go, Placeholders.EventObjectModel);
+        }
+    }
+
+    static readonly Dictionary<ulong, uint?> matchedObjects = [];
+    static readonly HashSet<ulong> redrawing = [];
+
+    /// <summary>Sets a model no ENpcBase row has (like Brio does): change ModelCharaId, hide, show again once the game is ready.</summary>
+    static void SwapModel(ulong id, CharacterStruct* chara, int modelChara)
+    {
+        var go = (GameObjectStruct*)chara;
+        if (redrawing.Contains(id))
+        {
+            if (go->IsReadyToDraw())
+            {
+                go->EnableDraw();
+                redrawing.Remove(id);
+            }
+            return;
+        }
+        if (chara->ModelContainer.ModelCharaId == modelChara) return;
+        chara->ModelContainer.ModelCharaId = modelChara;
+        go->DisableDraw();
+        redrawing.Add(id);
+    }
+
+    /// <summary>Gives a placeholder its benchmark-ID name, or back its own name with the option off.</summary>
+    static void Rename(Dalamud.Game.ClientState.Objects.Types.IGameObject obj, GameObjectStruct* go, string idName)
+    {
+        var current = obj.Name.TextValue;
+        if (!originalNames.ContainsKey(obj.GameObjectId)) originalNames[obj.GameObjectId] = current;
+        var name = C.BenchNpcIdNames ? idName : originalNames[obj.GameObjectId];
+        if (current != name) SetName(go, name);
     }
 
     static void OnDataUpdate(INamePlateUpdateContext context, IReadOnlyList<INamePlateUpdateHandler> handlers)

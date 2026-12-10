@@ -511,6 +511,21 @@ public static class Placeholders
         (1008496, "hanuman langur"),
     ];
 
+    /// <summary>
+    /// Shown for benchmark event objects retail doesn't have. The client doesn't spawn layout EObjs without the server (neither
+    /// sparkle EObj 2001207 nor 2004185 appeared), so these become EventNPCs: this one (the magic bucket) spawns them, then
+    /// <see cref="Nameplates"/> swaps their model to <see cref="EventObjectModel"/>, names them "EventObject 2015723" and makes them targetable.
+    /// </summary>
+    public const uint EventObjectNpc = 1018396;
+
+    /// <summary>
+    /// ModelChara of the mimic (monster m0197, the gold coffer). No ENpcBase row uses an enemy-only model, so it's set on the
+    /// spawned object at runtime. Found via BNpcName 2566 "mimic" -> BNpcBase 2717 (Penumbra.GameData's BNpc name pairs).
+    /// </summary>
+    public const int EventObjectModel = 648;
+
+    public static bool IsEventObjectNpc(uint id) => id == EventObjectNpc;
+
     /// <summary>Behemoth (unnamed ENpc, a model variant retail enemies use), shown at the debug maps' hunt spawn areas.</summary>
     public const uint HuntMob = 1007234;
 

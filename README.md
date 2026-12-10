@@ -19,8 +19,10 @@ The benchmark doesn't include NPC or enemy data, so everything you see stands in
 - NPCs are shown as story characters, a different appearance for each NPC on a map, named after their ID (`NPC 1060913`).
 - NPCs in quest layers get a quest marker and the quest layer name as title (`<Quest EveRmc105>`). Which NPC actually gives
   a quest is unknown.
-- On the debug maps, mobs are shown as monsters, one species per mob type, named `Enemy 20177` or `FATE Enemy 20687`.
+- On the debug maps, mobs are shown as monsters, one per mob type, named `Enemy 20177` or `FATE Enemy 20687`. They use the
+  monster models the benchmark ships, 19 of them new to retail; which monster each mob really is isn't in the data.
   Their hunt spawn areas each show a behemoth (`Hunt Mob 12846460`).
+- Quest and FATE event objects are shown as targetable mimics (`EventObject 2015723`).
 
 These can be toggled under "NPCs and mobs".
 

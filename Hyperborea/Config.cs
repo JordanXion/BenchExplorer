@@ -20,7 +20,7 @@ public class Config : IEzConfig
     public uint BenchPlaceholderNpc = 1000533;
     /// <summary>Area overlay master toggle, per-category toggles (see <see cref="Areas.Category"/>) and options.</summary>
     public bool BenchOverlay = true;
-    public bool[] BenchOverlayCategories = [true, true, true, true, true, true, true];
+    public bool[] BenchOverlayCategories = [true, true, true, false, true, true, true, true, true, false]; // gathering and map boundaries off
     public float BenchOverlayDistance = 1000f;
     public bool BenchOverlayLabels = true;
     public bool BenchOverlayFill = true;
@@ -29,12 +29,16 @@ public class Config : IEzConfig
     public bool BenchVariedNpcs = true;
     /// <summary>Debug maps: show mob placements as monster placeholders (one species per mob ID) instead of removing them.</summary>
     public bool BenchMobPlaceholders = true;
+    /// <summary>Debug mobs: show the monster models the benchmark ships instead of the placeholder NPCs' look (see <see cref="BenchModels"/>).</summary>
+    public bool BenchMobModels = true;
     /// <summary>Draw enemy-style name labels above the debug mob placeholders.</summary>
     public bool BenchMobNames = true;
     /// <summary>Quest markers above NPCs in quest layers: 0 off, 1 every quest NPC, 2 one per quest (first NPC of the layer).</summary>
     public int BenchQuestMarkers = 1;
     /// <summary>Show the quest layer name (e.g. EveRmc105) as the NPC's nameplate title.</summary>
     public bool BenchQuestTitles = true;
+    /// <summary>Show benchmark event objects as a visible, targetable mimic instead of an invisible placeholder.</summary>
+    public bool BenchVisibleObjects = true;
     /// <summary>Name benchmark NPCs "NPC 1060913" (their benchmark ENpcBase ID) instead of the placeholder's own name.</summary>
     public bool BenchNpcIdNames = true;
     /// <summary>Nameplate marker icons for main-story-looking and other quest layers.</summary>

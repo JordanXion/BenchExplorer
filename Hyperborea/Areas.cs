@@ -10,10 +10,10 @@ namespace Hyperborea;
 /// </summary>
 public static class Areas
 {
-    public enum Category { Fate, Hunt, Gimmick, Gathering, MobArea, Quest, Misc }
-    public enum Shape { Cylinder, Box, Spawn }
+    public enum Category { Fate, Hunt, Gimmick, Gathering, MobArea, Quest, Misc, Paths, Markers, Boundaries }
+    public enum Shape { Cylinder, Box, Spawn, Path, Point }
 
-    public static readonly string[] CategoryNames = ["FATEs", "Hunts", "Gimmicks", "Gathering", "Mob areas", "Quest areas", "Other"];
+    public static readonly string[] CategoryNames = ["FATEs", "Hunts", "Gimmicks", "Gathering", "Mob areas", "Quest areas", "Other", "Paths", "Markers", "Map boundaries"];
     public static readonly string[] CategoryTooltips =
     [
         "FATE zones (FATE_* layers) and, on debug maps, their spawn areas.",
@@ -23,7 +23,23 @@ public static class Areas
         "Areas in the LVD_Bnpc layers, likely mob territories (a guess).",
         "Areas and blockers in quest layers (QST_*).",
         "Everything else: LVD_etc / LVD_BASE ranges, zone exits, lifts.",
+        "Client paths (ClientPath) in NPC and quest layers, likely NPC walking routes (a guess).",
+        "Position markers (debug maps: zone entry points, navmesh markers), target markers and line VFX anchors.",
+        "Map edge collision boxes (EndOfWorld layers in bg.lgb).",
     ];
+
+    /// <summary>Whether a category is shown; pads the saved settings when categories were added (new ones default on).</summary>
+    public static bool Enabled(Category c)
+    {
+        var a = C.BenchOverlayCategories;
+        if (a.Length < CategoryNames.Length)
+        {
+            var old = a.Length;
+            Array.Resize(ref C.BenchOverlayCategories, CategoryNames.Length);
+            for (var i = old; i < CategoryNames.Length; i++) C.BenchOverlayCategories[i] = (Category)i != Category.Boundaries; // map edges are huge
+        }
+        return C.BenchOverlayCategories[(int)c];
+    }
 
     public record Area(Category Category, Shape Shape, Vector3 Position, float RotationY, Vector3 Scale, string Layer, string Type, Vector3[] SpawnPoints);
 

@@ -21,6 +21,9 @@ public class AreaOverlay : Window
         new(1f, 0.55f, 0.2f, 1f),  // mob area: orange
         new(0.35f, 0.7f, 1f, 1f),  // quest: blue
         new(0.75f, 0.75f, 0.75f, 1f), // other: grey
+        new(0.3f, 1f, 0.95f, 1f),  // paths: cyan
+        new(1f, 0.45f, 0.85f, 1f), // markers: pink
+        new(1f, 0.15f, 0.15f, 1f), // boundaries: bright red
     ];
 
     public AreaOverlay() : base("BenchExplorer Areas", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus, true)
@@ -39,6 +42,10 @@ public class AreaOverlay : Window
 
     public override bool DrawConditions() => Bench.Active && C.BenchOverlay && Areas.List.Count > 0 && Player.Available;
 
+    /// <summary>Diagnostics shown in the Overlay settings: frame of the last draw and how many areas it drew.</summary>
+    public static long LastDrawFrame;
+    public static int LastDrawn;
+
     /// <summary>World to screen; false if the point is behind the camera.</summary>
     static bool Project(Vector3 world, out Vector2 screen) => Svc.GameGui.WorldToScreen(world, out screen, out _);
 
@@ -46,12 +53,15 @@ public class AreaOverlay : Window
     {
         var list = ImGui.GetWindowDrawList();
         var me = Player.Object.Position;
+        LastDrawFrame = ImGui.GetFrameCount();
+        LastDrawn = 0;
         foreach (var a in Areas.List)
         {
-            if (!C.BenchOverlayCategories[(int)a.Category]) continue;
-            var reach = a.Shape == Areas.Shape.Spawn ? 0 : MathF.Max(a.Scale.X, a.Scale.Z);
+            if (!Areas.Enabled(a.Category)) continue;
+            var reach = a.Shape switch { Areas.Shape.Spawn or Areas.Shape.Point => 0, Areas.Shape.Path => 200, _ => MathF.Max(a.Scale.X, a.Scale.Z) };
             var dist = Vector3.Distance(me, a.Position);
             if (dist - reach > C.BenchOverlayDistance) continue;
+            LastDrawn++;
             var col = Colors[(int)a.Category];
             var line = ImGui.ColorConvertFloat4ToU32(col);
             var fill = ImGui.ColorConvertFloat4ToU32(col with { W = 0.12f });
@@ -62,6 +72,21 @@ public class AreaOverlay : Window
                     break;
                 case Areas.Shape.Box:
                     Polygon(list, Rect(a.Position, a.RotationY, a.Scale.X, a.Scale.Z), line, fill);
+                    break;
+                case Areas.Shape.Path:
+                    for (var i = 0; i < a.SpawnPoints.Length; i++)
+                    {
+                        var ok = Project(a.SpawnPoints[i], out var sp);
+                        if (ok) list.AddCircleFilled(sp, 3f, line);
+                        if (i + 1 < a.SpawnPoints.Length && ok && Project(a.SpawnPoints[i + 1], out var sn)) list.AddLine(sp, sn, line, 2f);
+                    }
+                    break;
+                case Areas.Shape.Point:
+                    if (Project(a.Position, out var pt))
+                    {
+                        list.AddCircle(pt, 7f, line, 12, 2f);
+                        list.AddCircleFilled(pt, 2.5f, line);
+                    }
                     break;
                 case Areas.Shape.Spawn:
                     if (a.Scale.X > 1.5f && a.Category is Areas.Category.Fate or Areas.Category.Hunt)
@@ -77,7 +102,7 @@ public class AreaOverlay : Window
             }
             if (C.BenchOverlayLabels && dist < LabelDistance && Project(a.Position + new Vector3(0, 1f, 0), out var lp))
             {
-                var text = a.Layer;
+                var text = a.Shape == Areas.Shape.Point ? $"{a.Type} ({a.Layer})" : a.Layer;
                 var size = ImGui.CalcTextSize(text);
                 var at = lp - size / 2;
                 list.AddText(at + new Vector2(1, 1), 0xC0000000, text);

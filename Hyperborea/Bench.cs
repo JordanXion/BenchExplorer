@@ -150,8 +150,10 @@ public static unsafe class Bench
         debugPacks = scene.Debug;
         mobRanks.Clear();
         MobNames.Clear();
+        MobModels.Clear();
         HuntMobs.Clear();
         PlacedNpcs.Clear();
+        PlacedObjects.Clear();
         Areas.Clear();
         npcAppearance.Clear();
         repeatedNpc = null;
@@ -160,7 +162,11 @@ public static unsafe class Bench
         try
         {
             var levelDir = scene.Lvb[..scene.Lvb.LastIndexOf('/')];
-            if (debugPacks) MobRanks(levelDir);
+            if (debugPacks)
+            {
+                if (C.BenchMobModels) BenchModels.Patch();
+                MobRanks(levelDir);
+            }
             LoadNpcs(levelDir);
             LoadAreas(levelDir);
         }
@@ -215,7 +221,7 @@ public static unsafe class Bench
         }
     }
 
-    static bool PreferBench(string path) => path.StartsWith("bgcommon/nature/");
+    static bool PreferBench(string path) => path.StartsWith("bgcommon/nature/") || BenchModels.BenchOnlyVariantFiles.Contains(path);
 
     /// <summary>
     /// Writes a copy of an .lgb with its layer count set to 0 (an empty but valid layer group).
@@ -242,6 +248,9 @@ public static unsafe class Bench
 
     static bool IsLgb(byte[] d) => d.Length >= 36 && d[0] == 'L' && d[1] == 'G' && d[2] == 'B' && d[12] == 'L' && d[13] == 'G' && d[14] == 'P';
 
+    /// <summary>Size of an EventNPC layout entry (header + NPC fields).</summary>
+    const int NpcEntrySize = 88;
+
     /// <summary>Calls <paramref name="action"/> with the offset of every instance in an .lgb (LGB1/LGP1 layout).</summary>
     static void ForEachInstance(byte[] d, Action<int> action) => ForEachInstance(d, (inst, _) => action(inst));
 
@@ -263,6 +272,8 @@ public static unsafe class Bench
     static readonly Dictionary<string, Dictionary<uint, int>> mobRanks = [];
     /// <summary>Placeholder ENpcBase ID -> name to show and the benchmark mob (BNpcBase) ID it stands for, on the loaded map.</summary>
     public static readonly Dictionary<uint, (string Name, uint BenchId)> MobNames = [];
+    /// <summary>Debug mobs: placeholder ENpcBase ID -> benchmark monster ModelChara shown instead (see <see cref="BenchModels"/>).</summary>
+    public static readonly Dictionary<uint, int> MobModels = [];
     /// <summary>Hunt spawn areas (PopRanges in LVD_mobhunt layers) on the loaded debug map; each shows a behemoth.</summary>
     public record HuntMob(Vector3 Position, uint InstanceId);
     public static readonly List<HuntMob> HuntMobs = [];
@@ -283,6 +294,15 @@ public static unsafe class Bench
     /// </summary>
     public record PlacedNpc(Vector3 Position, uint BenchId, string Quest, bool First, bool Main);
     public static readonly List<PlacedNpc> PlacedNpcs = [];
+    /// <summary>Unknown-to-retail EventObjects in the loaded map's planevent.lgb (position, benchmark EObj ID).</summary>
+    public static readonly List<(Vector3 Position, uint BenchId)> PlacedObjects = [];
+
+    public static uint? FindPlacedObject(Vector3 position)
+    {
+        foreach (var o in PlacedObjects)
+            if (Vector3.DistanceSquared(o.Position, position) < 0.25f) return o.BenchId;
+        return null;
+    }
     /// <summary>Benchmark NPC ID -> story-character appearance on the loaded map: each distinct ID gets its own.</summary>
     static readonly Dictionary<uint, uint> npcAppearance = [];
     /// <summary>An NPC ID placed more than once on the loaded map (Field 2: one ID 99 times); it keeps the single placeholder NPC.</summary>
@@ -291,7 +311,7 @@ public static unsafe class Bench
     /// <summary>Collects the map's trigger areas and spawn areas for the overlay (see <see cref="Areas"/>).</summary>
     static void LoadAreas(string levelDir)
     {
-        foreach (var file in new[] { "planmap", "planevent", "planlive" })
+        foreach (var file in new[] { "planmap", "planevent", "planlive", "bg" })
         {
             byte[] d;
             lock (benchLock) d = ReadBenchFile($"{levelDir}/{file}.lgb");
@@ -300,11 +320,33 @@ public static unsafe class Bench
             ForEachInstance(d, (inst, layer) =>
             {
                 var type = BitConverter.ToInt32(d, inst);
-                if (type is not (40 or 41 or 49 or 57 or 67)) return; // PopRange, ExitRange, EventRange, CollisionBox, GimmickRange
+                // bg.lgb: only map edges and position markers (debug maps: zone entries, navmesh and "giant" markers).
+                if (file == "bg" && type != 5 && !(type == 57 && layer.Contains("EndOfWorld", StringComparison.OrdinalIgnoreCase))) return;
                 var pos = new Vector3(F(inst + 12), F(inst + 16), F(inst + 20));
                 var rotY = F(inst + 0x1C);
                 var scale = new Vector3(F(inst + 0x24), F(inst + 0x28), F(inst + 0x2C));
-                var category = Areas.CategoryFor(file, layer);
+                if (type == 65) // ClientPath: control points (offset relative to the instance, count) at +0x30, 16 bytes each, relative to the path
+                {
+                    var off = BitConverter.ToInt32(d, inst + 0x30);
+                    var count = Math.Clamp(BitConverter.ToInt32(d, inst + 0x34), 0, 256);
+                    var (sin, cos) = MathF.SinCos(rotY);
+                    var pts = new List<Vector3>();
+                    for (var k = 0; k < count && inst + off + 16 * k + 12 <= d.Length; k++)
+                    {
+                        var o = inst + off + 16 * k;
+                        var (x, y, z) = (F(o), F(o + 4), F(o + 8));
+                        pts.Add(pos + new Vector3(x * cos + z * sin, y, -x * sin + z * cos));
+                    }
+                    if (pts.Count > 1) Areas.Add(new(Areas.Category.Paths, Areas.Shape.Path, pos, rotY, scale, layer, "ClientPath", [.. pts]));
+                    return;
+                }
+                if (type is 5 or 59 or 68) // PositionMarker, LineVFX, TargetMarker
+                {
+                    Areas.Add(new(Areas.Category.Markers, Areas.Shape.Point, pos, rotY, scale, layer, type switch { 5 => "PositionMarker", 59 => "LineVFX", _ => "TargetMarker" }, []));
+                    return;
+                }
+                if (type is not (40 or 41 or 49 or 57 or 67)) return; // PopRange, ExitRange, EventRange, CollisionBox, GimmickRange
+                var category = file == "bg" ? Areas.Category.Boundaries : Areas.CategoryFor(file, layer);
                 var typeName = type switch { 40 => "PopRange", 41 => "ExitRange", 49 => "EventRange", 57 => "CollisionBox", _ => "GimmickRange" };
                 if (type == 40)
                 {
@@ -339,8 +381,11 @@ public static unsafe class Bench
         if (d == null || !IsLgb(d)) return;
         var npcs = Svc.Data.GetExcelSheet<ENpcBase>();
         var seen = new HashSet<string>();
+        var eobjs = Svc.Data.GetExcelSheet<EObj>();
         ForEachInstance(d, (inst, layer) =>
         {
+            if (BitConverter.ToInt32(d, inst) == 45 && !eobjs.HasRow(BitConverter.ToUInt32(d, inst + 0x30)))
+                PlacedObjects.Add((new(BitConverter.ToSingle(d, inst + 12), BitConverter.ToSingle(d, inst + 16), BitConverter.ToSingle(d, inst + 20)), BitConverter.ToUInt32(d, inst + 0x30)));
             if (BitConverter.ToInt32(d, inst) != 8) return;
             var id = BitConverter.ToUInt32(d, inst + 0x30);
             if (npcs.HasRow(id)) return;
@@ -401,6 +446,7 @@ public static unsafe class Bench
         {
             var mob = Placeholders.Mobs[i % Placeholders.Mobs.Length];
             MobNames[mob.Id] = ($"{(fate.Contains(id) ? "FATE Enemy" : "Enemy")} {id:D5}", id);
+            if (BenchModels.Patched && i < BenchModels.Models.Length) MobModels[mob.Id] = BenchModels.Models[i];
         }
         return ranks;
     }
@@ -441,6 +487,7 @@ public static unsafe class Bench
             var layers = chunkData + I32(28);
             var layerCount = I32(32);
             int npcCount = 0, eobjCount = 0, mobCount = 0, removed = 0;
+            var relocated = new List<(int From, int To)>(); // event objects rewritten as NPC entries appended to the file
             for (var i = 0; i < layerCount; i++)
             {
                 var layer = layers + I32(layers + 4 * i);
@@ -497,8 +544,20 @@ public static unsafe class Bench
                     }
                     else if (events && type == 45 && !eobjs.HasRow(baseId)) // EventObject
                     {
-                        // Keep the entry (other layout data can reference it), but point it at an invisible, model-less EObj.
-                        W32(inst + 0x30, (int)PlaceholderEObj);
+                        if (C.BenchVisibleObjects)
+                        {
+                            // The client doesn't spawn these from layouts without the server, so show them as an NPC with a
+                            // physical model instead. An EventObject entry (68 bytes) is smaller than an EventNPC entry (88),
+                            // so the NPC entry is appended to the file and the layer's list points at it.
+                            var to = d.Length + NpcEntrySize * relocated.Count;
+                            relocated.Add((inst, to));
+                            rel = to - list;
+                        }
+                        else
+                        {
+                            // Keep the entry (other layout data can reference it), but point it at an invisible, model-less EObj.
+                            W32(inst + 0x30, (int)PlaceholderEObj);
+                        }
                         eobjCount++;
                     }
                     W32(list + 4 * kept, rel);
@@ -508,9 +567,24 @@ public static unsafe class Bench
             }
             if (missing.Count > 0) PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: parts removed, files not found: {string.Join(", ", missing.Order())}");
             if (npcCount + eobjCount + mobCount + removed == 0) return lgb;
+            if (relocated.Count > 0)
+            {
+                var grown = new byte[d.Length + NpcEntrySize * relocated.Count];
+                d.CopyTo(grown, 0);
+                foreach (var (from, to) in relocated)
+                {
+                    d.AsSpan(from, 0x30).CopyTo(grown.AsSpan(to)); // common header: type, instance ID, name, transform
+                    BitConverter.TryWriteBytes(grown.AsSpan(to, 4), 8); // EventNPC
+                    BitConverter.TryWriteBytes(grown.AsSpan(to + 8, 4), from + BitConverter.ToInt32(d, from + 8) - to); // name offset is relative to the entry
+                    for (var k = 0; k < 3; k++) BitConverter.TryWriteBytes(grown.AsSpan(to + 0x24 + 4 * k, 4), 1f); // scale 1
+                    BitConverter.TryWriteBytes(grown.AsSpan(to + 0x30, 4), Placeholders.EventObjectNpc); // NPC fields after this stay 0
+                }
+                BitConverter.TryWriteBytes(grown.AsSpan(4, 4), grown.Length); // LGB1 file size
+                d = grown;
+            }
             var outPath = Path.ChangeExtension(lgb, ".patched.lgb");
             File.WriteAllBytes(outPath, d);
-            PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: {npcCount} NPCs -> placeholder, {mobCount} mobs -> placeholder, {eobjCount} event objects -> invisible, {removed} skipped instances removed");
+            PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: {npcCount} NPCs -> placeholder, {mobCount} mobs -> placeholder, {eobjCount} event objects -> {(C.BenchVisibleObjects ? "object NPC" : "invisible")}, {removed} skipped instances removed");
             return outPath;
         }
         catch (Exception e)

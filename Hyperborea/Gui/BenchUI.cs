@@ -62,11 +62,14 @@ public static class BenchUI
             {
                 if (ImGui.Checkbox("Show overlay", ref C.BenchOverlay)) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("Draws the map's areas from its layout data: FATE zones, spawn areas, quest areas and more.\nThe counts are for the loaded map.");
+                var drawing = ImGui.GetFrameCount() - AreaOverlay.LastDrawFrame <= 2;
+                ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, $"{Areas.List.Count} areas on this map, overlay {(drawing ? $"drawing {AreaOverlay.LastDrawn} in range" : "not drawing")}" +
+                    (drawing ? "" : $" (map loaded: {Bench.Active}, areas: {Areas.List.Count > 0})"));
                 if (!C.BenchOverlay) ImGui.BeginDisabled();
                 ImGui.Indent();
-                if (C.BenchOverlayCategories.Length != Areas.CategoryNames.Length) Array.Resize(ref C.BenchOverlayCategories, Areas.CategoryNames.Length);
                 for (var i = 0; i < Areas.CategoryNames.Length; i++)
                 {
+                    Areas.Enabled((Areas.Category)i);
                     if (ImGui.Checkbox($"{Areas.CategoryNames[i]} ({Areas.Counts[i]})", ref C.BenchOverlayCategories[i])) ECommons.Configuration.EzConfig.Save();
                     ImGuiEx.Tooltip(Areas.CategoryTooltips[i]);
                 }
@@ -91,9 +94,13 @@ public static class BenchUI
                 ImGui.Indent();
                 if (ImGui.Checkbox("Mob names", ref C.BenchMobNames)) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("Real nameplates on the mobs, coloured like passive enemies, e.g. \"Enemy 20177\" or \"FATE Enemy 20687\".\nThe number is the benchmark mob (BNpcBase) ID; the benchmark has no names for them.");
+                if (ImGui.Checkbox("Benchmark monster models", ref C.BenchMobModels)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Shows the monster models the benchmark ships (19 new to retail, then 8 retail ones) on the mobs, one per mob type.\nThe benchmark has no data on which monster each mob really is, so the pairing is arbitrary.\nOff: the placeholder species. Applies on next Load.");
                 ImGui.Unindent();
-                if (ImGui.Checkbox("NPC IDs as names", ref C.BenchNpcIdNames)) ECommons.Configuration.EzConfig.Save();
-                ImGuiEx.Tooltip("Names benchmark NPCs \"NPC 1060913\" (their benchmark NPC ID) instead of the placeholder character's name.");
+                if (ImGui.Checkbox("NPC and object IDs as names", ref C.BenchNpcIdNames)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Names benchmark NPCs \"NPC 1060913\" and event objects \"EventObject 2015723\" (their benchmark IDs).");
+                if (ImGui.Checkbox("Show event objects", ref C.BenchVisibleObjects)) ECommons.Configuration.EzConfig.Save();
+                ImGuiEx.Tooltip("Quest and FATE objects retail doesn't know show as a targetable mimic.\nOff: invisible. Applies on next Load.");
                 ImGui.SetNextItemWidth(160);
                 if (ImGui.Combo("Quest markers", ref C.BenchQuestMarkers, ["Off", "All quest NPCs", "One per quest"])) ECommons.Configuration.EzConfig.Save();
                 ImGuiEx.Tooltip("The game's quest marker above NPCs placed in quest layers (QST_*).\nThe benchmark has no quest data, so which NPC gives a quest is unknown: \"One per quest\" marks the first NPC of each layer.\nMain vs side marker is guessed from the layer name.");
