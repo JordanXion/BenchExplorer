@@ -258,6 +258,16 @@ public static unsafe class Bench
         lock (benchLock) return Serve(path);
     }
 
+    /// <summary>A benchmark file's bytes, retail having it or not (null if the benchmark doesn't).</summary>
+    internal static byte[] ReadBenchBytes(string path)
+    {
+        lock (benchLock)
+        {
+            try { return ReadBenchFile(path); }
+            catch (Exception e) { PluginLog.Warning($"[Bench] {path}: {e.Message}"); return null; }
+        }
+    }
+
     /// <summary>
     /// Unpacks a benchmark chara file known only by its index2 path hash (the index has no names; see anim-scan/) to the cache
     /// and returns its disk path, or null if the benchmark doesn't have it.

@@ -176,7 +176,7 @@ public static class ShowcaseData
 
     /// <summary>Not benchmark NPC rows: Hildibrand (retail) in the benchmark player's reaper outfit and scythe (BenchmarkOverrideEquipment row 1, Hyur Midlander male); the player's own look isn't in the data and the d1090 demihuman.</summary>
     public static readonly string Reaper = "1059570|0|1.0|1 0 1 0 2 210 3 1 2 82 70 0 1 0 2 82 4 2 3 2 30 25 0 50 0 0|4295822066:0:0|0:0:0|0:0:0 131156:0:0 131156:0:0 131156:0:0 131156:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
-    public static readonly string D1090 = "0|4969|1.0|0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0|0:0:0|0:0:0|0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
+    public static readonly string D1090 = "0|4970|1.0|0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0|0:0:0|0:0:0|0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
     /// <summary>Visna (retail): the benchmark's zephyr is her, with the zephyr crossbow.</summary>
     public static readonly string Visna = "1059565|4928|0.8|4 1 1 255 7 209 205 1 113 153 90 0 0 0 0 153 0 0 0 0 1 50 202 50 0 0|4295036133:0:0|0:0:0|74808:0:0 74808:0:0 74808:0:0 75439:0:0 74808:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0|0:0";
 

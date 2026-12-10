@@ -740,15 +740,82 @@ public static unsafe class Showcase
         try
         {
             var ec = Svc.PluginInterface.GetIpcSubscriber<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5")
-                .InvokeFunc(PenumbraTag, map, "", PenumbraPriority);
+                .InvokeFunc(PenumbraTag, map, GearMeta(out var gearEntries), PenumbraPriority);
             penumbraModActive = ec == 0;
-            PluginLog.Information($"[Bench] Penumbra temporary mod: {map.Count} animation files, result {ec}");
+            PluginLog.Information($"[Bench] Penumbra temporary mod: {map.Count} animation files, {gearEntries} gear model entries, result {ec}");
             return ec == 0 ? null : $"Penumbra refused the animation files (error {ec})";
         }
         catch (Exception e)
         {
             return $"Penumbra call failed: {e.Message}";
         }
+    }
+
+    /// <summary>
+    /// The benchmark's gear model table entries (EQDP: which body has its own model of a gear piece) that retail lacks, as
+    /// Penumbra meta manipulations. Without them, new gear made for one body only (e0933: Hyur women) isn't looked for on that
+    /// body: the game falls back to the base body's model, which doesn't exist, and the piece is missing (body and legs gone).
+    /// Format: Penumbra's version 1 (gzip: 1, "META0001", then per kind a count and raw identifier/value pairs).
+    /// </summary>
+    static string GearMeta(out int count)
+    {
+        count = 0;
+        var entries = new List<(ushort Set, byte Slot, ushort Race, ushort Value)>();
+        byte[] slots = [3, 4, 5, 7, 8]; // head, body, hands, legs, feet (Penumbra's EquipSlot)
+        foreach (var race in Races)
+        {
+            var path = $"chara/xls/charadb/equipmentdeformerparameter/c{race}.eqdp";
+            var bench = Bench.ReadBenchBytes(path);
+            var retail = Svc.Data.GetFile(path)?.Data;
+            if (bench == null || retail == null) continue;
+            var sets = EqdpSetCount(bench);
+            for (var set = 0; set < sets; set++)
+            {
+                var b = EqdpEntry(bench, set);
+                var r = EqdpEntry(retail, set);
+                for (var i = 0; i < 5; i++)
+                {
+                    var mask = (ushort)(3 << (2 * i));
+                    if ((b & mask) != 0 && (b & mask) != (r & mask)) entries.Add(((ushort)set, slots[i], ushort.Parse(race), (ushort)(b & mask)));
+                }
+            }
+        }
+        count = entries.Count;
+        if (count == 0) return "";
+        using var raw = new MemoryStream();
+        using (var w = new BinaryWriter(raw, Encoding.ASCII, true))
+        {
+            w.Write((byte)1);
+            w.Write("META0001"u8);
+            w.Write(0); // imc
+            w.Write(0); // eqp
+            w.Write(entries.Count);
+            foreach (var (set, slot, race, value) in entries)
+            {
+                // EqdpIdentifier (SetId u16, Slot u8, pad, GenderRace u16), then EqdpEntry (u16)
+                w.Write(set); w.Write(slot); w.Write((byte)0); w.Write(race); w.Write(value);
+            }
+            for (var k = 0; k < 7; k++) w.Write(0); // est, rsp, gmp, global eqp, atch, shp, atr
+        }
+        using var zipped = new MemoryStream();
+        using (var gz = new System.IO.Compression.GZipStream(zipped, System.IO.Compression.CompressionLevel.Optimal, true))
+            gz.Write(raw.GetBuffer(), 0, (int)raw.Length);
+        return Convert.ToBase64String(zipped.ToArray());
+    }
+
+    // EQDP file: u16 identifier, u16 block size, u16 block count, u16 per block (entry offset of its data, 0xFFFF if empty),
+    // then u16 entries.
+    static int EqdpSetCount(byte[] d) => BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(2)) * BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(4));
+
+    static ushort EqdpEntry(byte[] d, int set)
+    {
+        int blockSize = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(2)), blocks = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(4));
+        var block = set / blockSize;
+        if (block >= blocks) return 0;
+        var offset = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(6 + block * 2));
+        if (offset == 0xFFFF) return 0;
+        var at = 6 + blocks * 2 + (offset + set % blockSize) * 2;
+        return at + 2 <= d.Length ? BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(at)) : (ushort)0;
     }
 
     static void RemoveAnimationMod()
