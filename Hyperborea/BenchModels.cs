@@ -13,7 +13,7 @@ namespace Hyperborea;
 /// The mobs' own BNpcBase rows are blank in retail and in the benchmark, so which monster a mob really is stays unknown:
 /// each mob type just gets the next model here (see <see cref="Bench"/> mob ranks).
 ///
-/// The first 19 are ModelChara rows that are new in the benchmark (m1006, a huge giant, left out). Retail has those row IDs, but blank, so the client's
+/// The first 19 are ModelChara rows that are new in the benchmark (m1006, a huge giant, is patched too but only shown in the showcase). Retail has those row IDs, but blank, so the client's
 /// copy of the sheet is patched in memory with the benchmark's values; their model files are retail-missing and get served
 /// from the benchmark like map files. The last 8 are retail rows of other monsters the benchmark loads.
 /// </summary>
@@ -33,6 +33,7 @@ public static unsafe class BenchModels
         (5084, "3,8542,1,1,13001,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,0.368285,100,0"), // m8542 b0001 v1
         (5086, "3,8544,1,1,3449,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,0.652348,100,0"), // m8544 b0001 v1
         (5087, "3,8545,1,1,3449,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,0.745678,100,0"), // m8545 b0001 v1
+        (4819, "3,1006,1,1,13001,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,4279.65,0,0"), // m1006 b0001 v1 (giant: showcase only)
         (5145, "3,392,1,4,3760,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,4.15934,100,0"), // m0392 b0001 v4
         (5163, "3,989,1,5,13581,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,1.89506,100,0"), // m0989 b0001 v5
         (5164, "3,989,1,6,13581,1,false,false,0,0,false,false,false,false,false,100,false,100,0,0,1.89506,100,0"), // m0989 b0001 v6
@@ -57,7 +58,10 @@ public static unsafe class BenchModels
     ];
 
     /// <summary>ModelChara per mob rank: the benchmark's new models first, then the retail ones.</summary>
-    public static readonly int[] Models = [.. NewRows.Select(x => (int)x.Row), .. RetailRows];
+    public static readonly int[] Models = [.. NewRows.Select(x => (int)x.Row).Where(x => x != Giant), .. RetailRows];
+
+    /// <summary>m1006, a huge giant: not used for mobs, shown on its own in the monster showcase.</summary>
+    public const int Giant = 4819;
 
     /// <summary>ModelChara layout (identical in retail and the benchmark, 28-byte rows): per column, type and offset. Packed bools are bit n of byte 26.</summary>
     static readonly (string Type, int Offset)[] Layout =

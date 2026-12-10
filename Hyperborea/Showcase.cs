@@ -27,6 +27,8 @@ public static unsafe class Showcase
     /// <summary>An empty, large modern house; the basement is a big, well-lit empty room.</summary>
     public const uint Territory = 1251;
     public static readonly Vector3 Center = new(0, -7, 0);
+    /// <summary>How far behind the monster grid the giant (m1006) stands.</summary>
+    const float GiantDistance = 40;
 
     public static ShowcaseKind Kind { get; private set; }
     public static string Status = "";
@@ -117,7 +119,7 @@ public static unsafe class Showcase
 
     static void Spawn(ShowcaseKind kind)
     {
-        if (kind == ShowcaseKind.Animations && !PatchTimelines()) { Status = "The animation rows couldn't be added (see the log)."; return; }
+        var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
         if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
         var entries = Entries(kind);
         var spacing = kind switch { ShowcaseKind.Monsters => 7f, ShowcaseKind.Animations => 3.5f, _ => 2.5f };
@@ -140,11 +142,24 @@ public static unsafe class Showcase
             Setup(chara, e, pos, kind == ShowcaseKind.Animations);
             if (e.Timeline != 0) loops[(ushort)idx] = e.Timeline;
         }
+        if (kind == ShowcaseKind.Monsters && BenchModels.Patched)
+        {
+            // m1006 is a giant: on its own, well behind the grid.
+            var idx = com->CreateBattleCharacter();
+            var chara = idx == 0xFFFFFFFF ? null : (Character*)com->GetObjectByIndex((ushort)idx);
+            if (chara != null)
+            {
+                spawned.Add((ushort)idx);
+                var giant = new Look(0, BenchModels.Giant, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0);
+                Setup(chara, new Entry(giant, ModelName(BenchModels.Giant), 0), new Vector3(Center.X, Center.Y, Center.Z + depth / 2 + GiantDistance), false);
+            }
+        }
         // Stand in front of the grid, facing it.
         Player.GameObject->SetPosition(Center.X, Center.Y, Center.Z - depth / 2 - 4);
         Player.GameObject->SetRotation(0);
         nextLoop = Environment.TickCount64 + 2000;
         if (count == entries.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
+        if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {entries.Count} spawned");
     }
 
@@ -207,9 +222,13 @@ public static unsafe class Showcase
         ("u8", 16), ("u16", 6), ("b1", 20), ("b2", 20), ("u8", 17), ("b3", 20), ("b4", 20), ("b5", 20), ("u8", 18), ("u8", 19), ("b6", 20),
     ];
     const int TimelineRowSize = 24;
+    const uint KeyColumn = 6;
+    const int KeyOffset = 0;
+    static nint stringBase = TimelineRowSize;
     static readonly Dictionary<uint, byte[]> timelineOriginals = [];
     static nint keyBlock;
     static bool timelinesFailed;
+    static string timelineError;
 
     [DllImport("kernel32.dll")] static extern nint VirtualAlloc(nint address, nuint size, uint type, uint protect);
     [DllImport("kernel32.dll")] static extern bool VirtualFree(nint address, nuint size, uint type);
@@ -225,11 +244,19 @@ public static unsafe class Showcase
             var sheet = exd->GetSheetByName("ActionTimeline");
             if (sheet == null) throw new Exception("ActionTimeline sheet not found");
             uint U32(byte* p) => big ? BinaryPrimitives.ReadUInt32BigEndian(new ReadOnlySpan<byte>(p, 4)) : *(uint*)p;
-            // Check where strings live with row 1 ("battle/battle_start").
+            // Where strings live: ask the game for row 1's key ("battle/battle_start") and measure it against the stored offset.
             var check = exd->GetRowBySheetAndRowId(sheet, 1);
             if (check == null || check->Data == null) throw new Exception("ActionTimeline row 1 not found");
-            var checkKey = Marshal.PtrToStringUTF8((nint)((byte*)check->Data + TimelineRowSize + U32((byte*)check->Data)));
-            if (checkKey != "battle/battle_start") throw new Exception($"ActionTimeline row layout not as expected (row 1 key '{checkKey}')");
+            var checkData = (byte*)check->Data;
+            var column = (byte*)check->GetColumnPtr(KeyColumn);
+            var keyPtr = (byte*)check->GetColumnString(KeyColumn).Value;
+            var checkKey = keyPtr == null ? null : Marshal.PtrToStringUTF8((nint)keyPtr);
+            PluginLog.Information($"[Bench] ActionTimeline row 1: data {(nint)checkData:X}, key column +{column - checkData}, " +
+                $"key at +{keyPtr - checkData} '{checkKey}', stored offset {(column == null ? 0 : U32(column))} ({(column == null ? "" : Convert.ToHexString(new ReadOnlySpan<byte>(column, 4)))})");
+            if (checkKey != "battle/battle_start") throw new Exception($"row 1 key reads as '{checkKey}'");
+            if (column != checkData + KeyOffset) throw new Exception($"key column at +{column - checkData}, expected +{KeyOffset}");
+            // String base relative to the row data (Lumina: the end of the fixed-size data).
+            stringBase = (nint)(keyPtr - checkData) - (nint)U32(column);
 
             var rows = new List<(uint Row, nint Data)>();
             foreach (var t in ShowcaseData.Timelines)
@@ -241,7 +268,7 @@ public static unsafe class Showcase
             // The key block has to sit above every row's data, within 4 GB (offsets are unsigned 32-bit).
             var keys = ShowcaseData.Timelines.Select(t => Encoding.UTF8.GetBytes(Key(t.Values) + "\0")).ToArray();
             var size = (nuint)(keys.Sum(k => k.Length) + 0x1000);
-            var start = (rows.Max(r => r.Data) + 0x10000) & ~0xFFFF;
+            var start = (rows.Max(r => r.Data) + stringBase + 0x10000) & ~0xFFFF;
             for (nint a = start; keyBlock == 0 && a < start + 0x7FFF0000; a += 0x10000)
                 keyBlock = VirtualAlloc(a, size, 0x3000 /* commit | reserve */, 0x04 /* read/write */);
             if (keyBlock == 0) throw new Exception("no memory for the timeline keys near the sheet data");
@@ -251,12 +278,14 @@ public static unsafe class Showcase
             {
                 var (rowId, data) = rows[i];
                 Marshal.Copy(keys[i], 0, keyBlock + at, keys[i].Length);
-                var offset = (uint)(keyBlock + at - (data + TimelineRowSize));
+                var offset = (uint)(keyBlock + at - (data + stringBase));
                 at += keys[i].Length;
                 var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, offset, big);
                 timelineOriginals[rowId] = new Span<byte>((byte*)data, TimelineRowSize).ToArray();
                 BenchModels.WriteRow((byte*)data, bytes);
-                var back = Marshal.PtrToStringUTF8(data + TimelineRowSize + (nint)U32((byte*)data));
+                var written = exd->GetRowBySheetAndRowId(sheet, rowId);
+                var backPtr = written->GetColumnString(KeyColumn).Value;
+                var back = backPtr == null ? null : Marshal.PtrToStringUTF8((nint)backPtr);
                 if (back != Key(ShowcaseData.Timelines[i].Values)) throw new Exception($"row {rowId} key reads back as '{back}'");
             }
             PluginLog.Information($"[Bench] ActionTimeline: {rows.Count} benchmark rows patched");
@@ -265,6 +294,7 @@ public static unsafe class Showcase
         catch (Exception e)
         {
             timelinesFailed = true;
+            timelineError = e.Message;
             PluginLog.Error($"[Bench] ActionTimeline patch failed: {e.Message}");
             RestoreTimelines();
             return false;
