@@ -322,22 +322,37 @@ public static unsafe class BenchLoader
         return loadScdFileLocal(handle, descriptor, unk);
     }
 
+    /// <summary>
+    /// Unhooks in pipeline order, while the file thread may still be loading our files (unloading reverts the map first):
+    /// first the entry points, so nothing new is redirected; then the loaders; the file-state check last. With the check gone
+    /// but a loader still hooked, a queued benchmark texture was parsed as a sqpack one and crashed the game (memcpy overrun);
+    /// the other way round it only fails to load.
+    /// </summary>
     public static void Dispose()
     {
         redirects = null;
-        checkFileStateHook?.Dispose();
-        loadMdlFileExternHook?.Dispose();
-        texOnLoadHook?.Dispose();
-        soundOnLoadHook?.Dispose();
-        checkFileStateHook = null;
-        loadMdlFileExternHook = null;
-        texOnLoadHook = null;
-        soundOnLoadHook = null;
+        getResourceSyncHook?.Disable();
+        getResourceAsyncHook?.Disable();
+        doFileJobHook?.Disable();
+        Thread.Sleep(100); // let file jobs already inside the hooks finish
+        loadMdlFileExternHook?.Disable();
+        texOnLoadHook?.Disable();
+        soundOnLoadHook?.Disable();
+        checkFileStateHook?.Disable();
+        Thread.Sleep(50);
         getResourceSyncHook?.Dispose();
         getResourceAsyncHook?.Dispose();
         doFileJobHook?.Dispose();
+        loadMdlFileExternHook?.Dispose();
+        texOnLoadHook?.Dispose();
+        soundOnLoadHook?.Dispose();
+        checkFileStateHook?.Dispose();
         getResourceSyncHook = null;
         getResourceAsyncHook = null;
         doFileJobHook = null;
+        loadMdlFileExternHook = null;
+        texOnLoadHook = null;
+        soundOnLoadHook = null;
+        checkFileStateHook = null;
     }
 }
