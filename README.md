@@ -29,7 +29,8 @@ Three "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill a
 ships: its 163 new NPCs (looks and gear from its sheets), its monster models, and its new animations. The animation map
 shows one category at a time, picked in the plugin window without a reload: the 60 new job actions (each on the benchmark
 character of that job; the player character's look isn't in the data, so its reaper animations play on Hildibrand in the
-benchmark player's outfit), the body animations of the benchmark's cutscenes (each on a character of its body type; they move
+benchmark player's outfit), the zephyr limit break (only in the zephyr cutscene: its start, loop and end and the bird,
+each with its cutscene effect, and the whole of it in turn), the body animations of the benchmark's cutscenes (each on a character of its body type; they move
 in the cutscene's space, so some drift off their spot), and 250 more new body animations no retail animation file has (found by
 scanning the benchmark's files by content, as its index has no file names), split into abilities & spells, emotes, NPC poses
 & idles and other. A browser in the same window plays any of them on a character in front of you, picked from a searchable

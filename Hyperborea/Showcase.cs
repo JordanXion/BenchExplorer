@@ -148,6 +148,7 @@ public static unsafe class Showcase
         var npcs = ShowcaseData.Npcs.Select(Parse).ToList();
         Categories.Clear();
         Categories.Add((JobActions, ActionEntries(npcs)));
+        Categories.Add(("Limit break", LimitBreakEntries()));
         Categories.Add(("Cutscenes", CutsceneEntries(npcs)));
         foreach (var g in NewEntries(npcs).GroupBy(e => CategoryOf(e.Name)).OrderBy(g => g.Key == "Other" ? 1 : 0))
             Categories.Add((g.Key, g.ToList()));
@@ -759,6 +760,107 @@ public static unsafe class Showcase
 
     static readonly List<(uint Row, string Values)> cutsceneRows = [];
     static readonly Dictionary<string, string> cutsceneFiles = [];
+
+    /// <summary>
+    /// Zephyr's limit break (level 3), only in the zephyr cutscene (benchm00840): Visna's shots for its start, loop and end,
+    /// and the bird's during it, each with the cutscene effect of the same number. Its own timelines (limitbreak/lbk_zephyr_*)
+    /// have no animation in the benchmark, so they T-pose on the job actions grid.
+    /// </summary>
+    static readonly (string Piece, string Folder, string Model, string Shot)[] LimitBreakShots =
+    [
+        ("start", "human", "c0801", "b_benchm00840_03a"),
+        ("loop", "human", "c0801", "b_benchm00840_04a"),
+        ("end", "human", "c0801", "b_benchm00840_05a"),
+        ("bird", "demihuman", "d1090", "b_benchm00840_08a"),
+    ];
+
+    /// <summary>Each piece of the limit break on its own, then the whole: Visna playing start, loop and end in turn, the bird with her.</summary>
+    static List<Entry> LimitBreakEntries()
+    {
+        var visna = Parse(ShowcaseData.Visna) with { ModelChara = 0 }; // her ModelChara's animation variant would hide these
+        var bird = Birds().First().Look;
+        var pieces = new List<(string Piece, uint Row, int Ms)>();
+        var entries = new List<Entry>();
+        foreach (var (piece, folder, model, shot) in LimitBreakShots)
+        {
+            if (CutsceneShotRow("benchm00840", folder, model, shot) is not var (row, ms)) continue;
+            pieces.Add((piece, row, ms));
+            entries.Add(new Entry(piece == "bird" ? bird : visna, $"Limit break {piece} ({shot})", row, Ms: [ms], Drawn: piece != "bird"));
+        }
+        var visnaPieces = pieces.Where(p => p.Piece != "bird").ToList();
+        if (visnaPieces.Count > 0)
+        {
+            entries.Add(new Entry(visna, "Limit break, whole: " + string.Join(" > ", visnaPieces.Select(p => p.Piece)), visnaPieces[0].Row,
+                [.. visnaPieces.Select(p => p.Row)], [.. visnaPieces.Select(p => p.Ms)], true));
+            if (pieces.FirstOrDefault(p => p.Piece == "bird") is { Row: not 0 } b)
+                entries.Add(new Entry(bird, "Limit break, whole: bird", b.Row, Ms: [visnaPieces.Sum(p => p.Ms)]));
+        }
+        return entries;
+    }
+
+    /// <summary>
+    /// A row of its own for one cutscene shot (key lb/shot_model): the cutscene's .pap served at that key's path, and a
+    /// timeline playing the shot with the cutscene effect of the same number (vfx/cut/benchm/cut/eff/cut_03a.avfx) if there is one.
+    /// </summary>
+    static (uint Row, int Ms)? CutsceneShotRow(string cut, string folder, string model, string shot)
+    {
+        if (freeRows.Count == 0) return null;
+        var disk = Bench.ServeFile($"cut/ffxiv/benchm/{cut}/animation/{folder}/{model}/pap/{cut}_{model}.pap");
+        if (disk == null) return null;
+        var anim = ReadPap(File.ReadAllBytes(disk)).FirstOrDefault(a => a.Name == shot);
+        if (anim.Name == null) return null;
+        var row = freeRows.Dequeue();
+        var key = $"lb/{shot}_{model}";
+        var values = PlainTemplate();
+        values[6] = key;
+        cutsceneRows.Add((row, string.Join(",", values)));
+        var vfx = $"vfx/cut/benchm/{cut}/eff/{cut}_{shot[(shot.LastIndexOf('_') + 1)..]}.avfx";
+        var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
+        Directory.CreateDirectory(tmbDir);
+        var tmb = Path.Combine(tmbDir, $"lb_{shot}_{model}.tmb");
+        File.WriteAllBytes(tmb, MakeTmb(shot, anim.Frames, Bench.FileAvailable(vfx) ? vfx : null));
+        cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
+        cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = disk;
+        return (row, anim.Frames * 1000 / 30 + 1000);
+    }
+
+    /// <summary>
+    /// A timeline that plays animation <paramref name="name"/> and, for its whole length, effect <paramref name="vfx"/> on the
+    /// character (C010 and C012 entries, laid out as the benchmark's ability/2cb_zephyr/abl007_bm.tmb: offsets count from
+    /// each block's start + 8).
+    /// </summary>
+    static byte[] MakeTmb(string name, int frames, string vfx)
+    {
+        if (vfx == null) return MakeTmb(name, frames);
+        const int tmdh = 0x0C, tmal = 0x1C, tmac = 0x2C, tmtr1 = 0x48, tmtr2 = 0x60, c012 = 0x78, c010 = 0xC0, floats = 0xE8;
+        const int lists = floats + 13 * 4, strings = lists + 12;
+        var vfxAt = strings;
+        var nameAt = vfxAt + vfx.Length + 1;
+        var b = new byte[nameAt + name.Length + 1];
+        void U16(int at, int v) => BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(at), (ushort)v);
+        void U32(int at, int v) => BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(at), v);
+        void F32(int at, float v) => BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(at), v);
+        void Head(int at, string magic, int size) { Encoding.ASCII.GetBytes(magic).CopyTo(b, at); U32(at + 4, size); }
+        Head(0, "TMLB", b.Length); U32(8, 7);
+        Head(tmdh, "TMDH", 16); U16(tmdh + 8, 1); U16(tmdh + 12, frames); U16(tmdh + 14, 3);
+        Head(tmal, "TMAL", 16); U32(tmal + 8, lists - (tmal + 8)); U32(tmal + 12, 1);
+        Head(tmac, "TMAC", 28); U16(tmac + 8, 2); U32(tmac + 20, lists + 2 - (tmac + 8)); U32(tmac + 24, 2);
+        Head(tmtr1, "TMTR", 24); U16(tmtr1 + 8, 3); U32(tmtr1 + 12, lists + 6 - (tmtr1 + 8)); U32(tmtr1 + 16, 1);
+        Head(tmtr2, "TMTR", 24); U16(tmtr2 + 8, 4); U32(tmtr2 + 12, lists + 8 - (tmtr2 + 8)); U32(tmtr2 + 16, 1);
+        Head(c012, "C012", 72); U16(c012 + 8, 5); U32(c012 + 12, frames); U32(c012 + 20, vfxAt - (c012 + 8));
+        new byte[] { 1, 1, 0xFF, 0xFF, 2, 0, 0xFF, 0xFF }.CopyTo(b, c012 + 24); // bind points, as in abl007_bm
+        U32(c012 + 32, floats - (c012 + 8)); U32(c012 + 36, 3);          // scale
+        U32(c012 + 40, floats + 12 - (c012 + 8)); U32(c012 + 44, 3);     // rotation
+        U32(c012 + 48, floats + 24 - (c012 + 8)); U32(c012 + 52, 3);     // position
+        U32(c012 + 56, floats + 36 - (c012 + 8)); U32(c012 + 60, 4);     // colour
+        Head(c010, "C010", 40); U16(c010 + 8, 6); U32(c010 + 12, frames); F32(c010 + 28, frames); U32(c010 + 32, nameAt - (c010 + 8));
+        F32(floats, 1); F32(floats + 4, 1); F32(floats + 8, 1);
+        F32(floats + 36, 1); F32(floats + 40, 1); F32(floats + 44, 1); F32(floats + 48, 1);
+        U16(lists, 2); U16(lists + 2, 3); U16(lists + 4, 4); U16(lists + 6, 5); U16(lists + 8, 6);
+        Encoding.ASCII.GetBytes(vfx).CopyTo(b, vfxAt);
+        Encoding.ASCII.GetBytes(name).CopyTo(b, nameAt);
+        return b;
+    }
 
     /// <summary>
     /// A minimal timeline (a benchmark limit break's, 5 entries) whose one animation entry (C010) plays <paramref name="name"/>
