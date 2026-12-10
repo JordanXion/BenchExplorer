@@ -93,24 +93,11 @@ public static unsafe class Showcase
                 var byId = npcs.ToDictionary(x => x.Id);
                 byId[1059570] = Parse(ShowcaseData.Reaper);
                 byId[0] = Parse(ShowcaseData.D1090);
-                byId[1059565] = Parse(ShowcaseData.Visna);
+                // Visna's bird: w3332 is a benchmark weapon with its own skeleton and animations, presumably the zephyr's bird; worn in the offhand.
+                byId[1059565] = Parse(ShowcaseData.Visna) with { OffHand = BirdWeapon };
                 // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
-                // Bastion tests: its weapon-timeline rows (ws_s01, mgc001) leave it invisible. Which part of its look causes it?
-                var bastion = byId[1059021];
-                var ws01 = ShowcaseData.Timelines.First(t => Key(t.Values) == "ws/bt_mko_mko/ws_s01_bm").Row;
-                var mgc = ShowcaseData.Timelines.First(t => Key(t.Values) == "magic/mko_bastion/mgc001_bm").Row;
-                var tests = new List<Entry>
-                {
-                    new(bastion with { OffHand = 0 }, "TEST ws_s01 no offhand", ws01),
-                    new(bastion with { MainHand = 0, OffHand = 0 }, "TEST ws_s01 no weapons", ws01),
-                    new(bastion with { MainHand = byId[1059565].MainHand, OffHand = 0 }, "TEST ws_s01 crossbow", ws01),
-                    new(bastion with { MainHand = byId[1059570].MainHand, OffHand = 0 }, "TEST ws_s01 scythe", ws01),
-                    new(byId[1059570], "TEST ws_s01 on reaper", ws01),
-                    new(bastion with { OffHand = 0 }, "TEST mgc001 no offhand", mgc),
-                    new(bastion with { MainHand = 0, OffHand = 0 }, "TEST mgc001 no weapons", mgc),
-                };
-                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350), .. tests,
+                return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
                     .. ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row))];
             case ShowcaseKind.Cutscene:
                 return CutsceneEntries(npcs);
@@ -119,6 +106,21 @@ public static unsafe class Showcase
     }
 
     static string Key(string values) => values.Split(',')[6];
+
+    /// <summary>w3332 b0001 v1 (weapon model id: id, body, variant).</summary>
+    const ulong BirdWeapon = 3332 | (1UL << 16) | (1UL << 32);
+
+    /// <summary>
+    /// The animation grid's rows. Bastion's (mko) lose their weapon timeline (column 8): with one, the bastion turned invisible
+    /// (tests: its offhand gun-shield with a weapon timeline hides it).
+    /// </summary>
+    static List<(uint Row, string Values)> AnimationRows() => ShowcaseData.Timelines.Select(t =>
+    {
+        if (!Key(t.Values).Contains("mko")) return (t.Row, t.Values);
+        var v = t.Values.Split(',');
+        v[8] = "0";
+        return (t.Row, string.Join(",", v));
+    }).ToList();
 
     /// <summary>A timeline's key as the game reads it from its own copy of the sheet.</summary>
     static string ClientKey(uint rowId)
@@ -201,7 +203,7 @@ public static unsafe class Showcase
         cutsceneRows.Clear();
         cutsceneFiles.Clear();
         var all = Entries(kind); // the cutscene's entries also fill its rows and files
-        IReadOnlyList<(uint Row, string Values)> rowValues = kind == ShowcaseKind.Cutscene ? cutsceneRows : ShowcaseData.Timelines.Select(t => (t.Row, t.Values)).ToList();
+        IReadOnlyList<(uint Row, string Values)> rowValues = kind == ShowcaseKind.Cutscene ? cutsceneRows : AnimationRows();
         var noAnimations = NeedsPenumbra(kind) && !PatchTimelines(rowValues);
         string modError = null;
         if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(kind == ShowcaseKind.Cutscene ? cutsceneFiles : null) : "Penumbra isn't loaded";
@@ -288,10 +290,11 @@ public static unsafe class Showcase
         var l = e.Look;
         chara->ModelContainer.ModelCharaId = l.ModelChara;
         var dd = &chara->DrawData;
+        // As an NPC, not a player (the copy made it one): the game only renders NPC-only faces (e.g. Hildibrand's and Visna's,
+        // 200+) on NPCs, and the battle effects setting for other players would filter their action effects.
+        go->ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.BattleNpc;
         if (IsHuman(l.ModelChara))
         {
-            // As an NPC, not a player: the game only renders NPC-only faces (e.g. Hildibrand's and Visna's, 200+) on NPCs.
-            go->ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.BattleNpc;
             for (var i = 0; i < 26; i++) dd->CustomizeData.Data[i] = l.Customize[i];
             for (var s = 0; s < 10; s++)
             {
@@ -366,14 +369,14 @@ public static unsafe class Showcase
         traceUntil = 0;
         BenchLoader.TraceFilter = null;
         try { resolvedEvent?.Unsubscribe(OnResolved); } catch { }
-        var lines = BenchLoader.Trace.ToList();
+        var lines = BenchLoader.Trace.Distinct().ToList();
         // What Penumbra says the bastion and zephyr characters have loaded (game path <- file), drawn or not.
         try
         {
             if (PenumbraLoaded)
             {
                 var com = ClientObjectManager.Instance();
-                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("TEST") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
+                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
                 var indexes = new List<ushort>();
                 foreach (var (idx, _) in picks)
                 {
@@ -401,7 +404,7 @@ public static unsafe class Showcase
         try
         {
             File.AppendAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"),
-                $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines.Distinct()) + "\n");
+                $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines) + "\n");
         }
         catch { }
     }
