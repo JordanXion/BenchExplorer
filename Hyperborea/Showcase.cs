@@ -134,16 +134,16 @@ public static unsafe class Showcase
         var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
         if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
         var all = Entries(kind);
-        // Huge ones stand on their own, north of (behind) the grid: (distance behind, height).
-        (float Back, float Up)? Special(Entry e) => kind switch
+        // Huge ones stand on their own, north of (behind) the grid: distance behind, west, up, and turn (counter-clockwise).
+        (float Back, float West, float Up, float Turn)? Special(Entry e) => kind switch
         {
-            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (5000, 2000),
-            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (20, 0),
+            ShowcaseKind.Npcs when e.Look.ModelChara == BenchModels.Giant => (2000, 2000, 1000, MathF.PI / 2),
+            ShowcaseKind.Animations when e.Name == "mon_sp/m7102/mon_sp006_bm" => (20, 0, 0, 0),
             _ => null,
         };
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
-        var spacing = kind switch { ShowcaseKind.Monsters => 7f, ShowcaseKind.Animations => 3.5f, _ => 2.5f };
+        var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations => 14f, _ => 10f };
         var columns = (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1)));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
@@ -159,10 +159,11 @@ public static unsafe class Showcase
             if (chara == null) continue;
             spawned.Add((ushort)idx);
             count++;
-            var pos = Special(e) is var (back, up)
-                ? new Vector3(Center.X, Center.Y + up, Center.Z - depth / 2 - back)
+            var special = Special(e);
+            var pos = special is var (back, west, up, _)
+                ? new Vector3(Center.X - west, Center.Y + up, Center.Z - depth / 2 - back)
                 : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
-            Setup(chara, e, pos, kind == ShowcaseKind.Animations);
+            Setup(chara, e, pos, kind == ShowcaseKind.Animations, special?.Turn ?? 0);
             if (e.Timeline != 0)
             {
                 loops[(ushort)idx] = e.Timeline;
@@ -197,7 +198,7 @@ public static unsafe class Showcase
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
     }
 
-    static void Setup(Character* chara, Entry e, Vector3 pos, bool weaponDrawn)
+    static void Setup(Character* chara, Entry e, Vector3 pos, bool weaponDrawn, float turn = 0)
     {
         var go = (GameObjectStruct*)chara;
         // Start from a valid character (Brio does the same), then put the benchmark look on it.
@@ -230,7 +231,7 @@ public static unsafe class Showcase
         }
         if (l.Scale > 0 && l.Scale != 1) go->Scale = l.Scale;
         go->SetPosition(pos.X, pos.Y, pos.Z);
-        go->SetRotation(0); // face south, towards the player
+        go->SetRotation(turn); // 0: face south, towards the player; positive turns counter-clockwise (seen from above)
         var bytes = Encoding.UTF8.GetBytes(e.Name + "\0");
         fixed (byte* p = bytes) go->SetName(p);
         go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
