@@ -25,6 +25,12 @@ public static unsafe class Bench
         new("Field 1 - Naglfar, Realmship of Water", "bg/ex6/01_vsl_v7/fld/v7f1/level/v7f1.lvb", new(15, 6, 397)),
         new("Field 2 - Yggdrasil / Fourth World Tree", "bg/ex6/02_qts_q7/fld/q7f2/level/q7f2.lvb", new(217, 104, -55)),
         new("Field 3 - Hringhorni, Realmship of Fire", "bg/ex6/01_vsl_v7/fld/v7f3/level/v7f3.lvb", new(-772, 161, -277)),
+        // The benchmark also ships older development packs for ex6 (020601/020602.win32.d.index2/.dat0, dated 2026-10-01).
+        // These load the same maps from those packs, falling back to the normal packs for anything they don't contain.
+        new("[Debug] Town 1 - Fargarth, Naglfar", "bg/ex6/01_vsl_v7/twn/v7t1/level/v7t1.lvb", new(0, 21, -10), true),
+        new("[Debug] Field 1 - Naglfar, Realmship of Water", "bg/ex6/01_vsl_v7/fld/v7f1/level/v7f1.lvb", new(15, 6, 397), true),
+        new("[Debug] Field 2 - Yggdrasil / Fourth World Tree", "bg/ex6/02_qts_q7/fld/q7f2/level/q7f2.lvb", new(217, 104, -55), true),
+        new("[Debug] Field 3 - Hringhorni, Realmship of Fire", "bg/ex6/01_vsl_v7/fld/v7f3/level/v7f3.lvb", new(-772, 161, -277), true),
     ];
 
     /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>
@@ -33,13 +39,16 @@ public static unsafe class Bench
     public static bool Active { get; private set; }
     public static string Status = "";
     static string benchIndexDir;
+    /// <summary>Whether files are read from the debug (.d) packs first. Set by <see cref="Load"/>.</summary>
+    static bool debugPacks;
     static readonly Dictionary<string, Dictionary<uint, (string Dat, long Offset)>> benchIndexes = [];
     static readonly object benchLock = new();
     static HashSet<int> skipTypes = [];
     static long clearRedirectsAt;
     static byte? weatherBeforeLoad;
 
-    public static string CacheDir => Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "bench-cache");
+    // Separate cache per pack set: the game identifies redirected files by their disk path, so the two versions never mix.
+    public static string CacheDir => Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), debugPacks ? "bench-cache-debug" : "bench-cache");
 
     public static string SqpackDir(string benchPath)
     {
@@ -55,8 +64,25 @@ public static unsafe class Bench
     /// Reads a file from the benchmark's sqpack. Only the .index2 files are used: Lumina's GameData prefers .index files
     /// and throws on duplicate entries, and TexTools adds .index files to the benchmark that break both.
     /// Same lookup as Lumina otherwise: category and repository from the path, every chunk, first match wins.
+    /// With <see cref="debugPacks"/>, the debug .d.index2 files are read before the normal ones, so their entries win.
     /// </summary>
     static byte[] ReadBenchFile(string path)
+    {
+        var entry = FindBenchFile(path);
+        if (entry == null) return null;
+        using var stream = new SqPackStream(new FileInfo(entry.Value.Dat));
+        return stream.ReadFile<FileResource>(entry.Value.Offset).Data;
+    }
+
+    /// <summary>Whether the game can get this file at all: from retail or from the benchmark packs in use.</summary>
+    static bool FileAvailable(string path)
+    {
+        if (Svc.Data.FileExists(path)) return true;
+        lock (benchLock) return FindBenchFile(path) != null;
+    }
+
+    /// <summary>Looks a path up in the benchmark's .index2 files (see <see cref="ReadBenchFile"/>).</summary>
+    static (string Dat, long Offset)? FindBenchFile(string path)
     {
         var dir = SqpackDir(C.BenchPath) ?? throw new InvalidOperationException("Benchmark folder not found. Point it at the benchmark's 'game' folder.");
         if (benchIndexDir != dir) { benchIndexes.Clear(); benchIndexDir = dir; }
@@ -64,12 +90,20 @@ public static unsafe class Bench
         if (parts.Length < 2 || !Repository.CategoryNameToIdMap.TryGetValue(parts[0], out var cat)) return null;
         var repo = Regex.IsMatch(parts[1], @"^ex\d") ? parts[1] : "ffxiv";
         var prefix = $"{cat:x2}{(repo == "ffxiv" ? 0 : repo[2] - '0'):x2}";
-        if (!benchIndexes.TryGetValue(repo + prefix, out var table))
+        // Grass always comes from the normal packs. The debug packs hold only part of the grass tiles (v7f1: 1447 of 8440),
+        // and mixing their grass_zone_data.gzd with tiles from the normal packs stalls the file loader: the player never
+        // appears and nothing else loads (Revert included).
+        var useDebug = debugPacks && !path.Contains("/grass/");
+        var key = (useDebug ? "d:" : "") + repo + prefix;
+        if (!benchIndexes.TryGetValue(key, out var table))
         {
-            benchIndexes[repo + prefix] = table = [];
+            benchIndexes[key] = table = [];
             var repoDir = Path.Combine(dir, repo);
             if (!Directory.Exists(repoDir)) return null;
-            foreach (var index in Directory.EnumerateFiles(repoDir, prefix + "*.win32.index2").Where(f => Regex.IsMatch(Path.GetFileName(f), @"^[0-9a-f]{6}\.win32\.index2$")).Order())
+            IEnumerable<string> indexes = Directory.EnumerateFiles(repoDir, prefix + "*.win32.index2").Where(f => Regex.IsMatch(Path.GetFileName(f), @"^[0-9a-f]{6}\.win32\.index2$")).Order();
+            if (useDebug)
+                indexes = Directory.EnumerateFiles(repoDir, prefix + "*.win32.d.index2").Where(f => Regex.IsMatch(Path.GetFileName(f), @"^[0-9a-f]{6}\.win32\.d\.index2$")).Order().Concat(indexes);
+            foreach (var index in indexes)
             {
                 using var r = new BinaryReader(File.OpenRead(index));
                 r.BaseStream.Position = 0x0C;
@@ -86,8 +120,7 @@ public static unsafe class Bench
             }
         }
         if (!table.TryGetValue(Lumina.Misc.Crc32.Get(path), out var entry) || !File.Exists(entry.Dat)) return null;
-        using var stream = new SqPackStream(new FileInfo(entry.Dat));
-        return stream.ReadFile<FileResource>(entry.Offset).Data;
+        return entry;
     }
 
     static string DonorLvb()
@@ -114,6 +147,7 @@ public static unsafe class Bench
         if (donorLvb == null) { Status = $"Donor territory {C.BenchDonorTerritory} has no level."; return; }
 
         Deactivate();
+        debugPacks = scene.Debug;
         skipTypes = C.BenchSkipInstanceTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(x => int.TryParse(x, out var t) ? t : -1).Where(x => x >= 0).ToHashSet();
         var lvb = Serve(scene.Lvb);
@@ -207,6 +241,8 @@ public static unsafe class Bench
             var npcs = Svc.Data.GetExcelSheet<ENpcBase>();
             var eobjs = Svc.Data.GetExcelSheet<EObj>();
             int I32(int o) => BitConverter.ToInt32(d, o);
+            string Str(int o) { var e = Array.IndexOf(d, (byte)0, o); return System.Text.Encoding.UTF8.GetString(d, o, e - o); }
+            var missing = new HashSet<string>();
             void W32(int o, int v) => BitConverter.TryWriteBytes(d.AsSpan(o, 4), v);
             const int chunkData = 20; // offsets in the LGP1 chunk are relative to here
             var layers = chunkData + I32(28);
@@ -224,7 +260,20 @@ public static unsafe class Bench
                     var inst = list + rel;
                     var type = I32(inst);
                     var baseId = (uint)I32(inst + 0x30);
-                    if (skipTypes.Contains(type))
+                    // The debug packs still contain BattleNPC (9) placements (planmap/planevent) that the normal packs had stripped.
+                    // Their BNpcBase rows are empty in retail, so they're removed rather than risk the client acting on them.
+                    // The debug packs place some models whose files exist in neither the debug nor the normal packs (nor retail).
+                    // A missing collision file near the player leaves them invisible and unable to move, so drop those parts.
+                    var missingPart = false;
+                    if (debugPacks && type == 1) // BgPart: model and collision path offsets, relative to the instance
+                    {
+                        foreach (var po in new[] { 0x30, 0x34 })
+                        {
+                            var asset = Str(inst + I32(inst + po));
+                            if (asset.Length > 0 && !FileAvailable(asset)) { missing.Add(asset); missingPart = true; }
+                        }
+                    }
+                    if (skipTypes.Contains(type) || (debugPacks && type == 9) || missingPart)
                     {
                         removed++;
                         continue;
@@ -245,6 +294,7 @@ public static unsafe class Bench
                 }
                 W32(layer + 12, kept);
             }
+            if (missing.Count > 0) PluginLog.Information($"[Bench] {Path.GetFileName(lgb)}: parts removed, files not found: {string.Join(", ", missing.Order())}");
             if (npcCount + eobjCount + removed == 0) return lgb;
             var outPath = Path.ChangeExtension(lgb, ".patched.lgb");
             File.WriteAllBytes(outPath, d);
@@ -288,9 +338,11 @@ public static unsafe class Bench
     }
 }
 
-public class BenchScene(string name, string lvb, Vector3? spawn = null)
+public class BenchScene(string name, string lvb, Vector3? spawn = null, bool debug = false)
 {
     public string Name = name;
     public string Lvb = lvb;
     public Vector3 Spawn = spawn ?? new(0, 50, 0);
+    /// <summary>Read from the debug (.d) packs first.</summary>
+    public bool Debug = debug;
 }
