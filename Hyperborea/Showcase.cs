@@ -205,6 +205,7 @@ public static unsafe class Showcase
             return;
         }
         if (traceUntil != 0 && Environment.TickCount64 > traceUntil) DumpTrace();
+        AuditTick();
         var now = Environment.TickCount64;
         if (loops.Count == 0 || now < nextLoop) return;
         nextLoop = now + 250;
@@ -278,6 +279,7 @@ public static unsafe class Showcase
     public static void ShowCategory(int c)
     {
         if (Kind != ShowcaseKind.Animations || c < 0 || c >= Categories.Count) return;
+        if (AuditRunning && c != auditCategory) return; // the audit steps through them itself
         var com = ClientObjectManager.Instance();
         foreach (var idx in spawned.Where(i => i != browserSlot).ToList())
         {
@@ -1118,6 +1120,139 @@ public static unsafe class Showcase
         ImGui.SameLine();
         ImGui.TextUnformatted("Single");
         static string Label(int i) => $"[{browser[i].Source}] {browser[i].Entry.Name}##{i}";
+    }
+
+    // Animations audit: steps through every grid category, samples each character a few times, and writes which ones fail
+    // the checks for a model that won't show (showcase-audit.txt). It can't see the screen: passing doesn't mean it looks right.
+    public static bool AuditRunning => auditCategory >= 0;
+    public static string AuditStatus = "";
+    static int auditCategory = -1, auditReturnTo;
+    static long auditSince;
+    static int auditSamples;
+    const int AuditWaitMs = 9000, AuditSampleMs = 3000, AuditSampleCount = 3;
+
+    class AuditResult
+    {
+        public string Category, Name;
+        public int Samples, Drawn, Models, Playing, Nan, Collapsed;
+        public float Farthest;
+        public HashSet<string> Keys = [];
+        public bool Giant;
+    }
+
+    static readonly Dictionary<(int, ushort), AuditResult> audit = [];
+
+    public static void StartAudit()
+    {
+        if (Kind != ShowcaseKind.Animations || Categories.Count == 0 || AuditRunning) return;
+        audit.Clear();
+        while (resolved.TryDequeue(out _)) { }
+        try
+        {
+            resolvedEvent ??= Svc.PluginInterface.GetIpcSubscriber<nint, string, string, object>("Penumbra.GameObjectResourcePathResolved");
+            resolvedEvent.Subscribe(OnResolved);
+        }
+        catch (Exception e) { PluginLog.Warning($"[Bench] Penumbra resolve event: {e.Message}"); }
+        auditReturnTo = Category;
+        auditCategory = 0;
+        ShowCategory(0);
+        auditSince = Environment.TickCount64;
+        auditSamples = 0;
+    }
+
+    static void AuditTick()
+    {
+        if (!AuditRunning) return;
+        if (Kind != ShowcaseKind.Animations) { auditCategory = -1; AuditStatus = "Audit stopped: the map was unloaded."; return; }
+        var elapsed = Environment.TickCount64 - auditSince;
+        AuditStatus = $"Auditing {Categories[auditCategory].Name} ({auditCategory + 1} of {Categories.Count})...";
+        if (elapsed < AuditWaitMs + auditSamples * AuditSampleMs) return;
+        AuditSample();
+        if (++auditSamples < AuditSampleCount) return;
+        if (++auditCategory < Categories.Count)
+        {
+            ShowCategory(auditCategory);
+            auditSince = Environment.TickCount64;
+            auditSamples = 0;
+            return;
+        }
+        auditCategory = -1;
+        try { resolvedEvent?.Unsubscribe(OnResolved); } catch { }
+        WriteAudit();
+        ShowCategory(auditReturnTo);
+    }
+
+    static void AuditSample()
+    {
+        var com = ClientObjectManager.Instance();
+        foreach (var (idx, loop) in loops)
+        {
+            if (idx == browserSlot) continue;
+            if (!audit.TryGetValue((auditCategory, idx), out var r))
+            {
+                audit[(auditCategory, idx)] = r = new AuditResult { Category = Categories[auditCategory].Name, Name = names.GetValueOrDefault(idx, "?") };
+                foreach (var t in loop.T) r.Keys.Add(ClientKey(t));
+            }
+            r.Samples++;
+            var chara = (Character*)com->GetObjectByIndex(idx);
+            if (chara == null || chara->GameObject.DrawObject == null) continue;
+            r.Drawn++;
+            r.Giant = chara->ModelContainer.ModelCharaId == BenchModels.Giant;
+            var cb = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)chara->GameObject.DrawObject;
+            var models = 0;
+            for (var i = 0; i < cb->SlotCount; i++) if (cb->Models[i] != null) models++;
+            if (models > 0) r.Models++;
+            foreach (var id in chara->Timeline.TimelineSequencer.TimelineIds)
+                if (id != 0 && loop.T.Contains(id)) { r.Playing++; break; }
+            var sk = cb->Skeleton;
+            if (sk == null || sk->PartialSkeletonCount == 0) continue;
+            var pose = sk->PartialSkeletons[0].GetHavokPose(0);
+            if (pose == null) continue;
+            int nan = 0, zero = 0;
+            for (var b = 0; b < pose->ModelPose.Length; b++)
+            {
+                var t = pose->ModelPose.Data[b];
+                var v = new Vector3(t.Translation.X, t.Translation.Y, t.Translation.Z);
+                if (!float.IsFinite(v.X + v.Y + v.Z)) nan++;
+                else r.Farthest = Math.Max(r.Farthest, v.Length());
+                if (Math.Abs(t.Scale.X) < 1e-4f) zero++;
+            }
+            if (nan > 0) r.Nan++;
+            if (pose->ModelPose.Length > 0 && zero * 2 > pose->ModelPose.Length) r.Collapsed++;
+        }
+    }
+
+    static void WriteAudit()
+    {
+        // Files Penumbra resolved for any character: a key's timeline (.tmb) and a body animation (.pap) under its name.
+        var paths = resolved.Select(x => x.Game).Distinct().ToList();
+        var lines = new List<(bool Fail, string Text)>();
+        foreach (var r in audit.Values)
+        {
+            var problems = new List<string>();
+            if (r.Drawn == 0) problems.Add("no model (no draw object)");
+            else if (r.Models == 0) problems.Add("no model parts loaded");
+            if (r.Drawn > 0 && r.Playing == 0) problems.Add("animation never playing");
+            if (r.Nan > 0) problems.Add("broken bones (NaN)");
+            if (r.Collapsed > 0) problems.Add("collapsed pose (zero-size bones)");
+            if (!r.Giant && r.Farthest > 10) problems.Add($"body moves {r.Farthest:0} yalms away");
+            foreach (var key in r.Keys)
+            {
+                if (key.StartsWith('(')) { problems.Add($"row has no key {key}"); continue; }
+                if (!paths.Contains($"chara/action/{key}.tmb")) problems.Add($"{key}.tmb not loaded");
+                var file = key[(key.LastIndexOf('/') + 1)..];
+                if (!paths.Any(p => p.EndsWith(".pap") && p.Contains(file))) problems.Add($"{file}.pap not loaded");
+            }
+            lines.Add((problems.Count > 0, $"{(problems.Count > 0 ? "FAIL" : "ok  ")}  [{r.Category}] {r.Name}" + (problems.Count > 0 ? ": " + string.Join("; ", problems) : "")));
+        }
+        var fails = lines.Count(l => l.Fail);
+        var text = $"Animations audit, {DateTime.Now:yyyy-MM-dd HH:mm}: {fails} of {lines.Count} characters fail.\n" +
+            "Checks: model created, animation playing, its .tmb/.pap loaded (Penumbra), no broken or collapsed bones, body stays near its spot.\n" +
+            "Passing doesn't prove it shows: a missing weapon or material wouldn't be caught.\n\n" +
+            string.Join("\n", lines.OrderByDescending(l => l.Fail).ThenBy(l => l.Text).Select(l => l.Text)) + "\n";
+        var path = Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-audit.txt");
+        try { File.WriteAllText(path, text); AuditStatus = $"Audit done: {fails} of {lines.Count} fail. Written to {path}"; }
+        catch (Exception e) { AuditStatus = $"Audit done, but writing {path} failed: {e.Message}"; }
     }
 
     public static void Dispose()
