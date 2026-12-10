@@ -751,21 +751,6 @@ public static unsafe class Showcase
             }
         }
         if (extra != null) foreach (var (path, disk) in extra) map[path] = disk;
-        // Attach points (where weapons sit on each body): the benchmark's files differ from retail's, and add points its new
-        // weapons use (Roegadyn men: lkm, rkm, rtr, bc2...). With retail's, NPC 1059021 (bastion) wasn't drawn at all.
-        var atchDir = Path.Combine(Bench.CacheDir, "showcase", "atch");
-        Directory.CreateDirectory(atchDir);
-        foreach (var r in Races)
-        {
-            var path = $"chara/xls/attachOffset/c{r}.atch";
-            var bench = Bench.ReadBenchBytes(path.ToLowerInvariant());
-            if (bench == null) continue;
-            var retail = Svc.Data.GetFile(path.ToLowerInvariant())?.Data;
-            if (retail != null && retail.AsSpan().SequenceEqual(bench)) continue;
-            var disk = Path.Combine(atchDir, $"c{r}.atch");
-            File.WriteAllBytes(disk, bench);
-            map[path] = disk;
-        }
         try
         {
             var ec = Svc.PluginInterface.GetIpcSubscriber<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5")
