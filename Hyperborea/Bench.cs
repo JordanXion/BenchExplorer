@@ -31,10 +31,10 @@ public static unsafe class Bench
         new("[Debug] Field 1 - Naglfar, Realmship of Water", "bg/ex6/01_vsl_v7/fld/v7f1/level/v7f1.lvb", new(15, 6, 397), true),
         new("[Debug] Field 2 - Yggdrasil / Fourth World Tree", "bg/ex6/02_qts_q7/fld/q7f2/level/q7f2.lvb", new(217, 104, -55), true),
         new("[Debug] Field 3 - Hringhorni, Realmship of Fire", "bg/ex6/01_vsl_v7/fld/v7f3/level/v7f3.lvb", new(-772, 161, -277), true),
-        // Grids of the benchmark's NPCs, monsters and new animations, in an empty retail house (see Showcase).
-        new("[Showcase] NPCs", null, Showcase.Center, showcase: ShowcaseKind.Npcs),
-        new("[Showcase] Monsters", null, Showcase.Center, showcase: ShowcaseKind.Monsters),
-        new("[Showcase] Animations", null, Showcase.Center, showcase: ShowcaseKind.Animations),
+        // Grids of the benchmark's NPCs, monsters and new animations, in a retail zone (see Showcase).
+        new("[Showcase] NPCs", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Npcs),
+        new("[Showcase] Monsters", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Monsters),
+        new("[Showcase] Animations", null, Showcase.PlayerSpawn, showcase: ShowcaseKind.Animations),
     ];
 
     /// <summary>Retail EObj with no model, no script and Invisibility 7.</summary>

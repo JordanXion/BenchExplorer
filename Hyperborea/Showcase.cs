@@ -16,7 +16,7 @@ namespace Hyperborea;
 public enum ShowcaseKind { None, Npcs, Monsters, Animations }
 
 /// <summary>
-/// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in an empty retail zone:
+/// Grids of what the benchmark ships, spawned as client-side characters (like Brio's) in a retail zone, with clear weather at 13:00:
 /// - NPCs: the 163 ENpcBase rows only the benchmark has (looks and gear from its sheets; names aren't in the data);
 /// - Monsters: <see cref="BenchModels.Models"/>;
 /// - Animations: the 60 new ActionTimeline rows, each looping on the benchmark character of that job.
@@ -24,11 +24,16 @@ public enum ShowcaseKind { None, Npcs, Monsters, Animations }
 /// </summary>
 public static unsafe class Showcase
 {
-    /// <summary>An empty, large modern house; the basement is a big, well-lit empty room.</summary>
-    public const uint Territory = 1251;
-    public static readonly Vector3 Center = new(0, -7, 0);
-    /// <summary>How far behind the monster grid the giant (m1006) stands.</summary>
-    const float GiantDistance = 40;
+    /// <summary>The showcase zone (a retail field with a large open spot).</summary>
+    public const uint Territory = 1319;
+    /// <summary>Grid centre; the player stands south of it, facing north.</summary>
+    public static readonly Vector3 Center = new(291, 205.5f, 371);
+    public static readonly Vector3 PlayerSpawn = new(285, 205.5f, 445);
+    /// <summary>How far behind (north of) the monster grid, and how far up, the giant (m1006) stands.</summary>
+    const float GiantDistance = 100, GiantHeight = 100;
+    /// <summary>Clear Skies, 13:00 Eorzea time.</summary>
+    const byte Weather = 1;
+    const int Hour = 13;
 
     public static ShowcaseKind Kind { get; private set; }
     public static string Status = "";
@@ -151,12 +156,17 @@ public static unsafe class Showcase
             {
                 spawned.Add((ushort)idx);
                 var giant = new Look(0, BenchModels.Giant, 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0);
-                Setup(chara, new Entry(giant, ModelName(BenchModels.Giant), 0), new Vector3(Center.X, Center.Y, Center.Z + depth / 2 + GiantDistance), false);
+                Setup(chara, new Entry(giant, ModelName(BenchModels.Giant), 0), new Vector3(Center.X, Center.Y + GiantHeight, Center.Z - depth / 2 - GiantDistance), false);
             }
         }
-        // Stand in front of the grid, facing it.
-        Player.GameObject->SetPosition(Center.X, Center.Y, Center.Z - depth / 2 - 4);
-        Player.GameObject->SetRotation(0);
+        // Stand south of the grid, facing it (north).
+        Player.GameObject->SetPosition(PlayerSpawn.X, PlayerSpawn.Y, PlayerSpawn.Z);
+        Player.GameObject->SetRotation(MathF.PI);
+        var env = FFXIVClientStructs.FFXIV.Client.Graphics.Environment.EnvManager.Instance();
+        if (env != null) { env->ActiveWeather = Weather; env->TransitionTime = 0.5f; }
+        var time = &Framework.Instance()->ClientTime;
+        time->EorzeaTimeOverride = Hour * 3600;
+        time->IsEorzeaTimeOverridden = true;
         nextLoop = Environment.TickCount64 + 2000;
         if (count == entries.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
@@ -193,7 +203,7 @@ public static unsafe class Showcase
         }
         if (l.Scale > 0 && l.Scale != 1) go->Scale = l.Scale;
         go->SetPosition(pos.X, pos.Y, pos.Z);
-        go->SetRotation(MathF.PI); // face the player, who stands in front of the grid
+        go->SetRotation(0); // face south, towards the player
         var bytes = Encoding.UTF8.GetBytes(e.Name + "\0");
         fixed (byte* p = bytes) go->SetName(p);
         go->TargetableStatus |= ObjectTargetableFlags.IsTargetable;
@@ -203,6 +213,7 @@ public static unsafe class Showcase
     public static void Despawn()
     {
         pending = ShowcaseKind.None;
+        if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
         loops.Clear();
         if (spawned.Count == 0) { Kind = ShowcaseKind.None; return; }
         var com = ClientObjectManager.Instance();

@@ -33,7 +33,7 @@ public static class BenchUI
             for (var i = 0; i < Bench.Scenes.Length; i++)
             {
                 if (ImGui.RadioButton(Bench.Scenes[i].Name, selected == i)) selected = i;
-                ImGuiEx.Tooltip(Bench.Scenes[i].Lvb ?? $"Zone {Showcase.Territory} (an empty house), basement. A grid of the benchmark's {Bench.Scenes[i].Showcase.ToString().ToLowerInvariant()}.");
+                ImGuiEx.Tooltip(Bench.Scenes[i].Lvb ?? $"Zone {Showcase.Territory}, clear skies at 13:00. A grid of the benchmark's {Bench.Scenes[i].Showcase.ToString().ToLowerInvariant()}.");
             }
             var scene = Bench.Scenes[selected];
 
