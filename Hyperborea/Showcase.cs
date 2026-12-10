@@ -1084,12 +1084,18 @@ public static unsafe class Showcase
     {
         if (Kind != ShowcaseKind.Animations || browser.Count == 0) return;
         ImGui.SetNextItemWidth(220);
-        if (ImGui.BeginCombo("Grid", $"{Categories[Category].Name} ({Categories[Category].Entries.Count})"))
+        if (ImGui.BeginCombo("##grid", $"{Categories[Category].Name} ({Categories[Category].Entries.Count})"))
         {
             for (var c = 0; c < Categories.Count; c++)
                 if (ImGui.Selectable($"{Categories[c].Name} ({Categories[c].Entries.Count})", c == Category)) ShowCategory(c);
             ImGui.EndCombo();
         }
+        ImGui.SameLine();
+        if (ImGui.ArrowButton("##gridprev", ImGuiDir.Left)) ShowCategory((Category - 1 + Categories.Count) % Categories.Count);
+        ImGui.SameLine();
+        if (ImGui.ArrowButton("##gridnext", ImGuiDir.Right)) ShowCategory((Category + 1) % Categories.Count);
+        ImGui.SameLine();
+        ImGui.TextUnformatted("Grid");
         ImGui.SetNextItemWidth(220);
         var current = browserSlot == null ? $"Browse {browser.Count} animations" : Label(browserIndex);
         if (ImGui.BeginCombo("##browser", current, ImGuiComboFlags.HeightLarge))
@@ -1109,6 +1115,8 @@ public static unsafe class Showcase
         if (ImGui.ArrowButton("##prev", ImGuiDir.Left)) BrowserShow(browserSlot == null ? browser.Count - 1 : browserIndex - 1);
         ImGui.SameLine();
         if (ImGui.ArrowButton("##next", ImGuiDir.Right)) BrowserShow(browserSlot == null ? 0 : browserIndex + 1);
+        ImGui.SameLine();
+        ImGui.TextUnformatted("Single");
         static string Label(int i) => $"[{browser[i].Source}] {browser[i].Entry.Name}##{i}";
     }
 
