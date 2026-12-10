@@ -96,8 +96,12 @@ public static unsafe class Showcase
                 byId[1059565] = Parse(ShowcaseData.Visna);
                 // Controls first (front left): retail animations on the reaper stand-in. If these play and the benchmark ones
                 // don't, the new rows or their files are the problem; if these don't play either, the playback is.
+                PlanLimitBreak();
+                var plainVisna = byId[1059565] with { ModelChara = 0 };
                 return [new Entry(byId[1059570], "CONTROL emote/dance", 700), new Entry(byId[1059570], "CONTROL ability/2km_reaper/abl001", 8350),
-                    .. ShowcaseData.Timelines.Select(t => new Entry(byId[t.Actor], Key(t.Values), t.Row))];
+                    .. ShowcaseData.Timelines.Select(t => limitBreak.TryGetValue(Key(t.Values), out var lb)
+                        ? new Entry(plainVisna, $"{Key(t.Values)} = {lb.Shot}", t.Row, Ms: [lb.Ms])
+                        : new Entry(byId[t.Actor], Key(t.Values), t.Row))];
             case ShowcaseKind.Cutscene:
                 return CutsceneEntries(npcs);
         }
@@ -112,6 +116,12 @@ public static unsafe class Showcase
     /// </summary>
     static List<(uint Row, string Values)> AnimationRows() => ShowcaseData.Timelines.Select(t =>
     {
+        if (limitBreak.TryGetValue(Key(t.Values), out var lb))
+        {
+            var c = PlainTemplate();
+            c[6] = lb.Key;
+            return (t.Row, string.Join(",", c));
+        }
         if (!Key(t.Values).Contains("mko")) return (t.Row, t.Values);
         var v = t.Values.Split(',');
         v[8] = "0";
@@ -202,7 +212,7 @@ public static unsafe class Showcase
         IReadOnlyList<(uint Row, string Values)> rowValues = kind == ShowcaseKind.Cutscene ? cutsceneRows : AnimationRows();
         var noAnimations = NeedsPenumbra(kind) && !PatchTimelines(rowValues);
         string modError = null;
-        if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(kind == ShowcaseKind.Cutscene ? cutsceneFiles : null) : "Penumbra isn't loaded";
+        if (NeedsPenumbra(kind) && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod(cutsceneFiles) : "Penumbra isn't loaded";
         // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
         // northwards) and turn (0 faces south, PI/2 east).
         (Vector3 Offset, bool BehindGrid, float Turn)? Special(Entry e) => kind switch
@@ -218,7 +228,7 @@ public static unsafe class Showcase
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
-        if (kind == ShowcaseKind.Animations) StartTrace();
+        if (NeedsPenumbra(kind)) StartTrace();
         if (NeedsPenumbra(kind)) ShowAllEffects();
         var com = ClientObjectManager.Instance();
         var count = 0;
@@ -373,7 +383,7 @@ public static unsafe class Showcase
             if (PenumbraLoaded)
             {
                 var com = ClientObjectManager.Instance();
-                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
+                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (Kind == ShowcaseKind.Cutscene || n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
                 var indexes = new List<ushort>();
                 foreach (var (idx, _) in picks)
                 {
@@ -770,6 +780,46 @@ public static unsafe class Showcase
         c[5] = 1; // face
         c[6] = 1; // hairstyle
         return look with { Customize = c };
+    }
+
+    /// <summary>
+    /// Zephyr's limit break: the benchmark has its timelines but not their animations (cbbm_lbk_rcb_*), which only exist baked
+    /// into the zephyr cutscene (benchm00840) on Visna's body. Its slots play candidate shots instead, so the right one can be found.
+    /// </summary>
+    static readonly (string Key, string Shot)[] LimitBreakShots =
+    [
+        ("limitbreak/lbk_zephyr_start_bm", "b_benchm00840_05a"),
+        ("limitbreak/lbk_zephyr_loop_bm", "b_benchm00840_33a"),
+        ("limitbreak/lbk_zephyr_lv3_bm", "b_benchm00840_10a"),
+    ];
+
+    /// <summary>Timeline key -> the stand-in timeline key, its loop time and the shot (filled by <see cref="PlanLimitBreak"/>).</summary>
+    static readonly Dictionary<string, (string Key, int Ms, string Shot)> limitBreak = [];
+
+    static string[] PlainTemplate() => ShowcaseData.Timelines.First(t => Key(t.Values) == "mon_sp/m7102/mon_sp006_bm").Values.Split(',');
+
+    static void PlanLimitBreak()
+    {
+        limitBreak.Clear();
+        foreach (var (key, shot) in LimitBreakShots)
+            if (AddCutsceneShot("benchm00840", "human", "c0801", shot) is var (standIn, ms)) limitBreak[key] = (standIn, ms, shot);
+    }
+
+    /// <summary>Serves one cutscene animation under a timeline key of its own (tmb and pap, in <see cref="cutsceneFiles"/>).</summary>
+    static (string Key, int Ms)? AddCutsceneShot(string cut, string folder, string model, string shot)
+    {
+        var disk = Bench.ServeFile($"cut/ffxiv/benchm/{cut}/animation/{folder}/{model}/pap/{cut}_{model}.pap");
+        if (disk == null) return null;
+        var anim = ReadPap(File.ReadAllBytes(disk)).FirstOrDefault(a => a.Name == shot);
+        if (anim.Name == null) return null;
+        var key = $"cutscene_bm/{shot}_{model}";
+        var tmbDir = Path.Combine(Bench.CacheDir, "showcase", "tmb");
+        Directory.CreateDirectory(tmbDir);
+        var tmb = Path.Combine(tmbDir, $"{shot}_{model}.tmb");
+        File.WriteAllBytes(tmb, MakeTmb(shot, anim.Frames));
+        cutsceneFiles[$"chara/action/{key}.tmb"] = tmb;
+        cutsceneFiles[$"chara/{folder}/{model}/animation/a0001/bt_common/{key}.pap"] = disk;
+        return (key, anim.Frames * 1000 / 30 + 1000);
     }
 
     /// <summary>One character per cutscene animation; fills <see cref="cutsceneRows"/> and <see cref="cutsceneFiles"/>.</summary>
