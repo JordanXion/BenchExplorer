@@ -350,6 +350,7 @@ public static unsafe class Showcase
                     if (go == null) continue;
                     indexes.Add(go->ObjectIndex);
                     lines.Add($"character {names[idx]}: object {go->ObjectIndex}, draw object {(go->DrawObject == null ? "none" : "yes")}, ready to draw {go->IsReadyToDraw()}");
+                    if (go->DrawObject != null) lines.Add("  " + PoseInfo((FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)go->DrawObject));
                 }
                 var result = Svc.PluginInterface.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths.V5")
                     .InvokeFunc([.. indexes]);
@@ -362,13 +363,40 @@ public static unsafe class Showcase
                 }
             }
         }
-        catch (Exception e) { lines.Add($"Penumbra resource query failed: {e.Message}"); }
+        catch (Exception e) { lines.Add($"Penumbra resource query failed: {(e.InnerException ?? e).GetType().Name}: {(e.InnerException ?? e).Message}"); }
         try
         {
             File.AppendAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"),
                 $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines.Distinct()) + "\n");
         }
         catch { }
+    }
+
+    /// <summary>Draw object position and visibility, and the skeleton pose: bad (NaN/huge) bones hide the model and its nameplate.</summary>
+    static string PoseInfo(FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase* cb)
+    {
+        var o = &cb->DrawObject;
+        var text = $"draw position {o->Object.Position}, visible {o->IsVisible}";
+        var sk = cb->Skeleton;
+        if (sk == null) return text + ", no skeleton";
+        text += $", {sk->PartialSkeletonCount} partial skeletons";
+        for (var i = 0; i < sk->PartialSkeletonCount && i < 4; i++)
+        {
+            var pose = sk->PartialSkeletons[i].GetHavokPose(0);
+            if (pose == null) { text += $"; [{i}] no pose"; continue; }
+            int bad = 0, zeroScale = 0;
+            var far = 0f;
+            for (var b = 0; b < pose->ModelPose.Length; b++)
+            {
+                var t = pose->ModelPose.Data[b];
+                var v = new Vector3(t.Translation.X, t.Translation.Y, t.Translation.Z);
+                if (float.IsNaN(v.X + v.Y + v.Z) || float.IsInfinity(v.X + v.Y + v.Z)) bad++;
+                else far = Math.Max(far, v.Length());
+                if (Math.Abs(t.Scale.X) < 1e-4f) zeroScale++;
+            }
+            text += $"; [{i}] {pose->ModelPose.Length} bones, {bad} NaN, {zeroScale} zero-scale, farthest {far:0.##}";
+        }
+        return text;
     }
 
     public static void Despawn()
@@ -668,7 +696,8 @@ public static unsafe class Showcase
     {
         if (folder == "demihuman") return Parse(ShowcaseData.D1090);
         if (folder == "monster") return new Look(0, CutsceneModels[model], 1, new byte[26], 0, 0, 0, 0, 0, 0, new (uint, byte, byte)[10], 0, 0);
-        if (model == "c0801") return Parse(ShowcaseData.Visna);
+        // Visna as a plain human: her own ModelChara (4928) has animation variant 161, so the game would look for the animations elsewhere.
+        if (model == "c0801") return Parse(ShowcaseData.Visna) with { ModelChara = 0 };
         var npc = npcs.FirstOrDefault(n => n.ModelChara == 0 && Body(n.Customize) == model);
         if (npc != null) return npc;
         var look = Parse(ShowcaseData.Reaper);
