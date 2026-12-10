@@ -159,6 +159,8 @@ public static unsafe class Showcase
     static void Spawn(ShowcaseKind kind)
     {
         var noAnimations = kind == ShowcaseKind.Animations && !PatchTimelines();
+        string modError = null;
+        if (kind == ShowcaseKind.Animations && !noAnimations) modError = PenumbraLoaded ? AddAnimationMod() : "Penumbra isn't loaded";
         if (kind is ShowcaseKind.Monsters or ShowcaseKind.Animations && !BenchModels.Patch()) Status = "The benchmark monster rows couldn't be added (see the log).";
         var all = Entries(kind);
         // Huge ones stand on their own: offset from the grid centre (x east, y up, z south; BehindGrid adds half the grid's depth
@@ -224,6 +226,7 @@ public static unsafe class Showcase
         if (kind == ShowcaseKind.Animations) StartTrace();
         if (count == all.Count) Status = $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
         if (noAnimations) { loops.Clear(); Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}"; }
+        else if (modError != null) timelineError = modError;
         PluginLog.Information($"[Bench] showcase {kind}: {count} of {all.Count} spawned");
     }
 
@@ -307,6 +310,7 @@ public static unsafe class Showcase
 
     public static void Despawn()
     {
+        RemoveAnimationMod();
         if (traceUntil != 0) DumpTrace();
         pending = ShowcaseKind.None;
         if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
@@ -321,8 +325,9 @@ public static unsafe class Showcase
         Kind = ShowcaseKind.None;
     }
 
-    // ActionTimeline rows: retail has the row IDs, blank. Rows are 24 bytes; Key is a string, stored as an offset from the
-    // end of the row's fixed data, so the keys go in a block allocated above the sheet data.
+    // ActionTimeline rows: retail has the row IDs, blank. Rows are 24 bytes; the non-string columns are written in place. The key
+    // (a string) can't be: the game keeps strings next to their row and only reaches 16 MB from it, and there's no room there.
+    // Instead the game's string readers are hooked to return our keys for our rows; the rows keep their own (empty) key field.
     static readonly (string Type, int Offset)[] TimelineLayout =
     [
         ("u8", 8), ("u8", 9), ("b0", 20), ("u8", 10), ("u8", 11), ("u8", 12), ("str", 0), ("u8", 13), ("u16", 4), ("u8", 14), ("u8", 15),
@@ -332,18 +337,26 @@ public static unsafe class Showcase
     const uint KeyColumn = 6;
     const int KeyOffset = 0;
     static readonly Dictionary<uint, byte[]> timelineOriginals = [];
-    static nint keyBlock;
-    /// <summary>Set when the key block came from a game memory space (its size) or from spare rows (their original bytes).</summary>
-    static ulong keySpaceSize;
-    static byte[] spareRows;
-    static nint spareAt;
-
-    static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
     static bool timelinesFailed;
     static string timelineError;
+    /// <summary>Key column address of each patched row -> our copy of its key.</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, nint> keyStrings = new();
 
-    [DllImport("kernel32.dll")] static extern nint VirtualAlloc(nint address, nuint size, uint type, uint protect);
-    [DllImport("kernel32.dll")] static extern bool VirtualFree(nint address, nuint size, uint type);
+    delegate nint ResolveStringDelegate(nint columnPtr);
+    delegate nint GetColumnStringDelegate(nint row, uint column);
+    static Dalamud.Hooking.Hook<ResolveStringDelegate> resolveStringHook;
+    static Dalamud.Hooking.Hook<GetColumnStringDelegate> getColumnStringHook;
+
+    static nint ResolveStringDetour(nint columnPtr)
+        => keyStrings.TryGetValue(columnPtr, out var key) ? key : resolveStringHook.Original(columnPtr);
+
+    static nint GetColumnStringDetour(nint row, uint column)
+    {
+        if (column == KeyColumn && row != 0 && keyStrings.TryGetValue((nint)((FFXIVClientStructs.FFXIV.Component.Excel.ExcelRow*)row)->Data + KeyOffset, out var key)) return key;
+        return getColumnStringHook.Original(row, column);
+    }
+
+    static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
 
     static bool PatchTimelines()
     {
@@ -352,123 +365,38 @@ public static unsafe class Showcase
         var debug = new StringBuilder();
         try
         {
-            if (!BenchModels.Patch() || BenchModels.BigEndian is not bool big) throw new Exception("sheet byte order unknown");
+            if (!BenchModels.Patch()) throw new Exception("sheet byte order unknown");
             var exd = Framework.Instance()->ExdModule;
             var sheet = exd->GetSheetByName("ActionTimeline");
             if (sheet == null) throw new Exception("ActionTimeline sheet not found");
-            // In the game's copy of the sheet a string column holds the distance from the column to the string in its low 24 bits
-            // and flags in the top byte (row 1 "battle/battle_start": 0x24000018; empty strings: 0x00000018). Check that on row 1.
-            var check = exd->GetRowBySheetAndRowId(sheet, 1);
-            if (check == null || check->Data == null) throw new Exception("ActionTimeline row 1 not found");
-            var checkData = (byte*)check->Data;
-            var column = (byte*)check->GetColumnPtr(KeyColumn);
-            var keyPtr = (byte*)check->GetColumnString(KeyColumn).Value;
-            var checkKey = keyPtr == null ? null : Marshal.PtrToStringUTF8((nint)keyPtr);
-            var field = *(uint*)column;
-            debug.AppendLine($"row 1: data {(nint)checkData:X}, key column +{column - checkData}, field {field:X8}, key at +{keyPtr - checkData} '{checkKey}'");
-            debug.AppendLine($"row 1 [-16, +64): {Hex(checkData - 16, 80)}");
-            if (checkKey != "battle/battle_start") throw new Exception($"row 1 key reads as '{checkKey}'");
-            if (column != checkData + KeyOffset) throw new Exception($"key column at +{column - checkData}, expected +{KeyOffset}");
-            if ((field & 0xFFFFFF) != keyPtr - column) throw new Exception($"row 1 key field {field:X8} doesn't point at its key (+{keyPtr - column})");
-            var rowFlags = field & 0xFF000000;
+            resolveStringHook ??= Svc.Hook.HookFromAddress<ResolveStringDelegate>((nint)FFXIVClientStructs.FFXIV.Component.Excel.ExcelRow.Addresses.ResolveStringColumnIndirection.Value, ResolveStringDetour);
+            getColumnStringHook ??= Svc.Hook.HookFromAddress<GetColumnStringDelegate>((nint)FFXIVClientStructs.FFXIV.Component.Excel.ExcelRow.Addresses.GetColumnString.Value, GetColumnStringDetour);
+            resolveStringHook.Enable();
+            getColumnStringHook.Enable();
 
-            var rows = new List<(uint Row, nint Data)>();
+            var failures = 0;
             foreach (var t in ShowcaseData.Timelines)
             {
                 var row = exd->GetRowBySheetAndRowId(sheet, t.Row);
                 if (row == null || row->Data == null) throw new Exception($"ActionTimeline row {t.Row} not found");
-                rows.Add((t.Row, (nint)row->Data));
+                var data = (byte*)row->Data;
+                var original = new Span<byte>(data, TimelineRowSize).ToArray();
+                timelineOriginals[t.Row] = original;
+                var key = Key(t.Values);
+                var bytes = Encoding.UTF8.GetBytes(key + "\0");
+                var copy = Marshal.AllocHGlobal(bytes.Length); // kept for the session: the game may hold on to it
+                Marshal.Copy(bytes, 0, copy, bytes.Length);
+                keyStrings[(nint)data + KeyOffset] = copy;
+                // Same row, own key field kept (it points at the row's empty string).
+                BenchModels.WriteRow(data, EncodeTimeline(t.Values, BitConverter.ToUInt32(original, KeyOffset), big: false));
+                var back = row->GetColumnString(KeyColumn).Value;
+                var backText = back == null ? null : Marshal.PtrToStringUTF8((nint)back);
+                if (backText != key) failures++;
+                if (t.Row == ShowcaseData.Timelines[0].Row) debug.AppendLine($"row {t.Row}: [-16, +64) {Hex(data - 16, 80)}, key reads back as '{backText}'");
             }
-            // The keys need a block within reach of the 24-bit distances: up to 16 MB above every row (or 8 MB below, if the game
-            // reads the distance as signed). Candidates are tried in order and the first one the game reads back is used.
-            var keys = ShowcaseData.Timelines.Select(t => Encoding.UTF8.GetBytes(Key(t.Values) + "\0")).ToArray();
-            var need = keys.Sum(k => k.Length);
-            var size = (nuint)(need + 0x1000);
-            var lo = rows.Min(r => r.Data);
-            var hi = rows.Max(r => r.Data);
-            debug.AppendLine($"rows {lo:X}..{hi:X}, keys {need} bytes");
-            var first = rows[0];
-            var firstOriginal = new Span<byte>((byte*)first.Data, TimelineRowSize).ToArray();
-            uint? workingFlags = null;
-            bool Reachable(nint block) => block + need - lo < 0xFFFFFF && hi - block < 0x7FFFFF;
-            bool Try(nint block, string what)
-            {
-                if (block == 0) return false;
-                if (!Reachable(block)) { debug.AppendLine($"{what}: {block:X} out of reach"); return false; }
-                Marshal.Copy(keys[0], 0, block, keys[0].Length);
-                var distance = (uint)(block - (first.Data + KeyOffset)) & 0xFFFFFF;
-                foreach (var flags in new[] { 0u, rowFlags })
-                {
-                    BenchModels.WriteRow((byte*)first.Data, EncodeTimeline(ShowcaseData.Timelines[0].Values, distance | flags, big: false));
-                    var p = exd->GetRowBySheetAndRowId(sheet, first.Row)->GetColumnString(KeyColumn).Value;
-                    var back = p == null ? null : Marshal.PtrToStringUTF8((nint)p);
-                    debug.AppendLine($"{what}: {block:X}, flags {flags:X8}: key reads back as '{back}'");
-                    if (back == Key(ShowcaseData.Timelines[0].Values)) { workingFlags = flags; return true; }
-                }
-                BenchModels.WriteRow((byte*)first.Data, firstOriginal);
-                return false;
-            }
-            // 1. Fresh pages above the rows, 2. below them.
-            for (nint a = (hi + 0x10000) & ~0xFFFF; keyBlock == 0 && a < lo + 0xFFFFFF - (nint)size; a += 0x10000)
-                keyBlock = VirtualAlloc(a, size, 0x3000 /* commit | reserve */, 0x04 /* read/write */);
-            if (keyBlock != 0 && !Try(keyBlock, "pages above")) { VirtualFree(keyBlock, 0, 0x8000); keyBlock = 0; }
-            if (keyBlock == 0)
-            {
-                nint below = 0;
-                for (nint a = (lo - (nint)size) & ~0xFFFF; below == 0 && a > hi - 0x7FFFFF; a -= 0x10000)
-                    below = VirtualAlloc(a, size, 0x3000, 0x04);
-                if (Try(below, "pages below")) keyBlock = below;
-                else if (below != 0) VirtualFree(below, 0, 0x8000);
-            }
-            // 3. The game's own allocators (likely the same heap as the sheet data).
-            if (keyBlock == 0)
-            {
-                var spaces = new (string, nint)[]
-                {
-                    ("default space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetDefaultSpace()),
-                    ("UI space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetUISpace()),
-                    ("apricot space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetApricotSpace()),
-                    ("animation space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetAnimationSpace()),
-                };
-                foreach (var (name, space) in spaces)
-                {
-                    if (space == 0) continue;
-                    var block = (nint)((FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace*)space)->Malloc((ulong)size, 16);
-                    if (Try(block, name)) { keyBlock = block; keySpaceSize = (ulong)size; break; }
-                    if (block != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)block, (ulong)size);
-                }
-            }
-            // (Overwriting unused blank rows with the keys crashed the game: it reads every row on zone changes.)
-            if (keyBlock == 0) throw new Exception("no place for the keys the game reads back (see showcase-debug.txt)");
-
-            // Flags: try none (like the empty strings) first, then row 1's.
-            var at = 0;
-            var flagsUsed = new HashSet<uint>();
-            var readBackFailures = 0;
-            for (var i = 0; i < ShowcaseData.Timelines.Length; i++)
-            {
-                var (rowId, data) = rows[i];
-                Marshal.Copy(keys[i], 0, keyBlock + at, keys[i].Length);
-                var distance = (uint)(keyBlock + at - (data + KeyOffset));
-                at += keys[i].Length;
-                timelineOriginals[rowId] = i == 0 ? firstOriginal : new Span<byte>((byte*)data, TimelineRowSize).ToArray();
-                if (i == 0) debug.AppendLine($"row {rowId} before [-16, +64): {Hex((byte*)data - 16, 80)}");
-                string back = null;
-                foreach (var flags in new[] { workingFlags ?? 0u })
-                {
-                    var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, (distance & 0xFFFFFF) | flags, big: false);
-                    BenchModels.WriteRow((byte*)data, bytes);
-                    var written = exd->GetRowBySheetAndRowId(sheet, rowId);
-                    var backPtr = written->GetColumnString(KeyColumn).Value;
-                    back = backPtr == null ? null : Marshal.PtrToStringUTF8((nint)backPtr);
-                    if (back == Key(ShowcaseData.Timelines[i].Values)) { flagsUsed.Add(flags); break; }
-                }
-                if (i == 0) debug.AppendLine($"row {rowId} after [-16, +64): {Hex((byte*)data - 16, 80)}, distance {distance}, key reads back as '{back}'");
-                if (back != Key(ShowcaseData.Timelines[i].Values)) readBackFailures++;
-            }
-            debug.AppendLine($"{readBackFailures} of {rows.Count} keys don't read back; flags that worked: {string.Join(",", flagsUsed.Select(f => f.ToString("X8")))}");
-            PluginLog.Information($"[Bench] ActionTimeline: {rows.Count - readBackFailures} of {rows.Count} benchmark rows patched");
-            if (readBackFailures > 0) timelineError = $"{readBackFailures} keys don't read back (see showcase-debug.txt); trying anyway";
+            debug.AppendLine($"{ShowcaseData.Timelines.Length - failures} of {ShowcaseData.Timelines.Length} keys read back through the game's accessor");
+            PluginLog.Information($"[Bench] ActionTimeline: {ShowcaseData.Timelines.Length} benchmark rows patched, {failures} keys don't read back");
+            if (failures > 0) timelineError = $"{failures} keys don't read back (see showcase-debug.txt)";
             return true;
         }
         catch (Exception e)
@@ -531,10 +459,61 @@ public static unsafe class Showcase
         }
         catch (Exception e) { PluginLog.Error($"[Bench] ActionTimeline restore failed: {e.Message}"); }
         timelineOriginals.Clear();
-        if (spareRows != null) { BenchModels.WriteRow((byte*)spareAt, spareRows); spareRows = null; }
-        else if (keySpaceSize != 0) { if (keyBlock != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)keyBlock, keySpaceSize); keySpaceSize = 0; }
-        else if (keyBlock != 0) VirtualFree(keyBlock, 0, 0x8000 /* release */);
-        keyBlock = 0;
+        keyStrings.Clear(); // the copies themselves stay allocated (tiny; the game may still point at them)
+        resolveStringHook?.Dispose();
+        resolveStringHook = null;
+        getColumnStringHook?.Dispose();
+        getColumnStringHook = null;
+    }
+
+    // Body animations (.pap) are loaded by game code that requests the files inline, past the file hooks used for everything
+    // else; Penumbra rewrites that code. So they're given to Penumbra as a temporary mod while the animation grid is loaded.
+    const string PenumbraTag = "BenchExplorer showcase";
+    const int PenumbraPriority = 99;
+    static bool penumbraModActive;
+
+    public static bool PenumbraLoaded => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == "Penumbra" && p.IsLoaded);
+
+    static string AddAnimationMod()
+    {
+        var map = new Dictionary<string, string>();
+        foreach (var path in ShowcaseAnimationFiles.Paths)
+        {
+            if (Svc.Data.FileExists(path)) continue;
+            var disk = Bench.ServeFile(path);
+            if (disk == null) continue;
+            map[path] = disk;
+        }
+        // The benchmark has most battle animations only for the base body (c0101); other bodies use those too.
+        foreach (var (path, disk) in map.ToArray())
+        {
+            if (!path.StartsWith("chara/human/c0101/")) continue;
+            foreach (var r in Races)
+            {
+                var other = $"chara/human/c{r}/" + path["chara/human/c0101/".Length..];
+                if (!map.ContainsKey(other) && !Svc.Data.FileExists(other)) map[other] = disk;
+            }
+        }
+        try
+        {
+            var ec = Svc.PluginInterface.GetIpcSubscriber<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5")
+                .InvokeFunc(PenumbraTag, map, "", PenumbraPriority);
+            penumbraModActive = ec == 0;
+            PluginLog.Information($"[Bench] Penumbra temporary mod: {map.Count} animation files, result {ec}");
+            return ec == 0 ? null : $"Penumbra refused the animation files (error {ec})";
+        }
+        catch (Exception e)
+        {
+            return $"Penumbra call failed: {e.Message}";
+        }
+    }
+
+    static void RemoveAnimationMod()
+    {
+        if (!penumbraModActive) return;
+        penumbraModActive = false;
+        try { Svc.PluginInterface.GetIpcSubscriber<string, int, int>("Penumbra.RemoveTemporaryModAll.V5").InvokeFunc(PenumbraTag, PenumbraPriority); }
+        catch (Exception e) { PluginLog.Warning($"[Bench] removing the Penumbra temporary mod failed: {e.Message}"); }
     }
 
     public static void Dispose()

@@ -32,8 +32,19 @@ public static class BenchUI
             selected = Math.Clamp(selected, 0, Bench.Scenes.Length - 1);
             for (var i = 0; i < Bench.Scenes.Length; i++)
             {
+                // The animation grid needs Penumbra to load the benchmark's body animations.
+                var needsPenumbra = Bench.Scenes[i].Showcase == ShowcaseKind.Animations && !Showcase.PenumbraLoaded;
+                if (needsPenumbra && selected == i) selected = 0;
+                if (needsPenumbra) ImGui.BeginDisabled();
                 if (ImGui.RadioButton(Bench.Scenes[i].Name, selected == i)) selected = i;
+                if (needsPenumbra) ImGui.EndDisabled();
                 ImGuiEx.Tooltip(Bench.Scenes[i].Lvb ?? $"Zone {Showcase.Territory}, clear skies at 13:00. A grid of the benchmark's {Bench.Scenes[i].Showcase.ToString().ToLowerInvariant()}.");
+                if (needsPenumbra)
+                {
+                    ImGui.SameLine();
+                    ImGuiEx.Text(EColor.RedBright, "Needs Penumbra");
+                    ImGuiEx.Tooltip("The animation map needs Penumbra: the game loads body animations through code only Penumbra can redirect.\nInstall and enable Penumbra to use it.");
+                }
             }
             var scene = Bench.Scenes[selected];
 

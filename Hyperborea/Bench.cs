@@ -252,6 +252,12 @@ public static unsafe class Bench
     /// (layouts are patched first). Returns null if retail has the file (except for <see cref="PreferBench"/> paths, where the benchmark copy wins) or the benchmark doesn't.
     /// Without this, retail shows "Could not locate data files" and the load hangs.
     /// </summary>
+    /// <summary>Unpacks a benchmark file retail lacks to the cache and returns its disk path (null if retail has it or the benchmark doesn't).</summary>
+    internal static string ServeFile(string path)
+    {
+        lock (benchLock) return Serve(path);
+    }
+
     static string Serve(string path)
     {
         try

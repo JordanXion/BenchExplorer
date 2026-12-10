@@ -28,7 +28,8 @@ quest areas and more
 Three "[Showcase]" entries load retail zone 1319 (clear skies, 13:00) and fill an open spot with grids of what the benchmark
 ships: its 163 new NPCs (looks and gear from its sheets), its monster models, and its 60 new animations, each looping on the
 benchmark character of that job (the new zephyr and bastion jobs included). The player character's look isn't in the data,
-so its reaper animations play on Hildibrand in the benchmark player's outfit.
+so its reaper animations play on Hildibrand in the benchmark player's outfit. The animation grid needs Penumbra (the benchmark's body
+animations are handed to it as a temporary mod while the grid is loaded).
 
 Based on Hyperborea.
 
