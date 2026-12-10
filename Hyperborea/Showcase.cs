@@ -1141,16 +1141,23 @@ public static unsafe class Showcase
     }
 
     static readonly Dictionary<(int, ushort), AuditResult> audit = [];
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> auditResolved = new();
+
+    static void OnAuditResolved(nint obj, string gamePath, string fullPath)
+    {
+        if (gamePath.EndsWith(".pap") || gamePath.EndsWith(".tmb")) auditResolved.TryAdd(gamePath, 0);
+    }
 
     public static void StartAudit()
     {
         if (Kind != ShowcaseKind.Animations || Categories.Count == 0 || AuditRunning) return;
         audit.Clear();
-        while (resolved.TryDequeue(out _)) { }
+        auditResolved.Clear();
         try
         {
+            // Its own handler: the load trace unsubscribes its one 20 s after the map loads.
             resolvedEvent ??= Svc.PluginInterface.GetIpcSubscriber<nint, string, string, object>("Penumbra.GameObjectResourcePathResolved");
-            resolvedEvent.Subscribe(OnResolved);
+            resolvedEvent.Subscribe(OnAuditResolved);
         }
         catch (Exception e) { PluginLog.Warning($"[Bench] Penumbra resolve event: {e.Message}"); }
         auditReturnTo = Category;
@@ -1177,7 +1184,7 @@ public static unsafe class Showcase
             return;
         }
         auditCategory = -1;
-        try { resolvedEvent?.Unsubscribe(OnResolved); } catch { }
+        try { resolvedEvent?.Unsubscribe(OnAuditResolved); } catch { }
         WriteAudit();
         ShowCategory(auditReturnTo);
     }
@@ -1201,7 +1208,7 @@ public static unsafe class Showcase
             var cb = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)chara->GameObject.DrawObject;
             var models = 0;
             for (var i = 0; i < cb->SlotCount; i++) if (cb->Models[i] != null) models++;
-            if (models > 0) r.Models++;
+            if (models > 0 || cb->HasModelInSlotLoaded != 0) r.Models++;
             foreach (var id in chara->Timeline.TimelineSequencer.TimelineIds)
                 if (id != 0 && loop.T.Contains(id)) { r.Playing++; break; }
             var sk = cb->Skeleton;
@@ -1225,7 +1232,7 @@ public static unsafe class Showcase
     static void WriteAudit()
     {
         // Files Penumbra resolved for any character: a key's timeline (.tmb) and a body animation (.pap) under its name.
-        var paths = resolved.Select(x => x.Game).Distinct().ToList();
+        var paths = auditResolved.Keys.ToList();
         var lines = new List<(bool Fail, string Text)>();
         foreach (var r in audit.Values)
         {
