@@ -32,7 +32,7 @@ public static class BenchUI
             selected = Math.Clamp(selected, 0, Bench.Scenes.Length - 1);
             for (var i = 0; i < Bench.Scenes.Length; i++)
             {
-                // The animation grid needs Penumbra to load the benchmark's body animations.
+                // The showcase maps need Penumbra (animations, gear model entries).
                 var needsPenumbra = Showcase.NeedsPenumbra(Bench.Scenes[i].Showcase) && !Showcase.PenumbraLoaded;
                 if (needsPenumbra && selected == i) selected = 0;
                 if (needsPenumbra) ImGui.BeginDisabled();
@@ -43,7 +43,7 @@ public static class BenchUI
                 {
                     ImGui.SameLine();
                     ImGuiEx.Text(EColor.RedBright, "Needs Penumbra");
-                    ImGuiEx.Tooltip("The animation maps need Penumbra: the game loads body animations through code only Penumbra can redirect.\nInstall and enable Penumbra to use it.");
+                    ImGuiEx.Tooltip("The showcase maps need Penumbra: it serves the benchmark animations and the gear model entries for new gear.\nInstall and enable Penumbra to use it.");
                 }
                 // The animation map's grid category and browser, under its entry while it's selected and loaded.
                 if (selected == i && Bench.Active && Bench.Scenes[i].Showcase == ShowcaseKind.Animations)

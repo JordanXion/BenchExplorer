@@ -33,8 +33,8 @@ benchmark player's outfit), the body animations of the benchmark's cutscenes (ea
 in the cutscene's space, so some drift off their spot), and 250 more new body animations no retail animation file has (found by
 scanning the benchmark's files by content, as its index has no file names), split into abilities & spells, emotes, NPC poses
 & idles and other. A browser in the same window plays any of them on a character in front of you, picked from a searchable
-list or stepped through with the arrows. The animation grids need Penumbra (the benchmark's body animations are handed to it as a temporary mod while
-a grid is loaded).
+list or stepped through with the arrows. The showcase maps need Penumbra: while one is loaded, a temporary mod gives it the
+benchmark's body animations and its gear model entries (without them, new gear made for one body type goes missing).
 
 Based on Hyperborea.
 

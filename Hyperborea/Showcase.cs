@@ -79,8 +79,11 @@ public static unsafe class Showcase
             mh, md, md2, oh, od, od2, gear, ushort.Parse(gl[0]), ushort.Parse(gl[1]));
     }
 
-    /// <summary>The scenes that play animations: they need Penumbra (see <see cref="AddAnimationMod"/>).</summary>
-    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Animations;
+    /// <summary>
+    /// Every showcase needs Penumbra (see <see cref="AddAnimationMod"/>): the animations' files, and for all of them the
+    /// benchmark's gear model entries (<see cref="GearMeta"/>), without which new gear made for one body goes missing.
+    /// </summary>
+    public static bool NeedsPenumbra(ShowcaseKind kind) => kind is ShowcaseKind.Npcs or ShowcaseKind.Monsters or ShowcaseKind.Animations;
 
     static List<Entry> Entries(ShowcaseKind kind)
     {
@@ -260,6 +263,7 @@ public static unsafe class Showcase
             StartTrace();
             ShowAllEffects();
         }
+        else modError = PenumbraLoaded ? AddAnimationMod(null, animations: false) : "Penumbra isn't loaded";
         Category = 0;
         SpawnGrid(kind == ShowcaseKind.Animations ? Categories[0].Entries : Entries(kind), kind, kind == ShowcaseKind.Animations ? JobActions : null);
         // Stand south of the grid, facing it (north).
@@ -270,7 +274,7 @@ public static unsafe class Showcase
         var time = &Framework.Instance()->ClientTime;
         time->EorzeaTimeOverride = Hour * 3600;
         time->IsEorzeaTimeOverridden = true;
-        if (modError != null) timelineError = modError;
+        if (modError != null) { timelineError = modError; Status = modError; }
     }
 
     static bool noAnimations;
@@ -303,7 +307,7 @@ public static unsafe class Showcase
         var entries = all.Where(e => Special(e) == null).ToList();
         var specials = all.Where(e => Special(e) != null).ToList();
         var spacing = kind switch { ShowcaseKind.Monsters => 28f, ShowcaseKind.Animations => 14f, _ => 10f };
-        var columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(entries.Count * (NeedsPenumbra(kind) ? 1.5 : 1))));
+        var columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(entries.Count * (kind == ShowcaseKind.Animations ? 1.5 : 1))));
         var rows = (int)Math.Ceiling(entries.Count / (double)columns);
         var width = (columns - 1) * spacing;
         var depth = (rows - 1) * spacing;
@@ -710,10 +714,10 @@ public static unsafe class Showcase
     public static bool PenumbraLoaded => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == "Penumbra" && p.IsLoaded);
 
     /// <param name="extra">Further game path -> disk file redirects (the cutscene scene's).</param>
-    static string AddAnimationMod(Dictionary<string, string> extra)
+    static string AddAnimationMod(Dictionary<string, string> extra, bool animations = true)
     {
         var map = new Dictionary<string, string>();
-        foreach (var path in ShowcaseAnimationFiles.Paths)
+        foreach (var path in animations ? ShowcaseAnimationFiles.Paths : [])
         {
             if (Svc.Data.FileExists(path)) continue;
             var disk = Bench.ServeFile(path);
