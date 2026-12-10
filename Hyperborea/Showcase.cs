@@ -234,7 +234,7 @@ public static unsafe class Showcase
             }
         }
         loggedState |= drawn > 0;
-        if (NeedsPenumbra(Kind)) Status = $"{loops.Count} animations: {playing} of {drawn} drawn characters are playing theirs." + (timelineError == null ? "" : $" ({timelineError})");
+        if (NeedsPenumbra(Kind) && timelineError != null) Status = timelineError;
     }
 
     static void Spawn(ShowcaseKind kind)
@@ -343,7 +343,7 @@ public static unsafe class Showcase
             }
         }
         nextLoop = Environment.TickCount64 + 2000;
-        if (count == all.Count) Status = $"{count} {category?.ToLowerInvariant() ?? kind.ToString().ToLowerInvariant()} spawned.";
+        if (count == all.Count) Status = kind == ShowcaseKind.Animations ? "" : $"{count} {kind.ToString().ToLowerInvariant()} spawned.";
         if (noAnimations) Status = $"{count} characters spawned, but the animation rows couldn't be added: {timelineError}";
         PluginLog.Information($"[Bench] showcase {kind} {category}: {count} of {all.Count} spawned");
     }
@@ -1083,18 +1083,15 @@ public static unsafe class Showcase
     public static void DrawAnimationControls()
     {
         if (Kind != ShowcaseKind.Animations || browser.Count == 0) return;
-        ImGui.SetNextItemWidth(300);
+        ImGui.SetNextItemWidth(220);
         if (ImGui.BeginCombo("Grid", $"{Categories[Category].Name} ({Categories[Category].Entries.Count})"))
         {
             for (var c = 0; c < Categories.Count; c++)
                 if (ImGui.Selectable($"{Categories[c].Name} ({Categories[c].Entries.Count})", c == Category)) ShowCategory(c);
             ImGui.EndCombo();
         }
-        ImGui.TextUnformatted($"Browser ({browser.Count} animations)");
-        if (ImGui.ArrowButton("##prev", ImGuiDir.Left)) BrowserShow(browserIndex - 1);
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(380);
-        var current = browserSlot == null ? "(pick one)" : Label(browserIndex);
+        ImGui.SetNextItemWidth(220);
+        var current = browserSlot == null ? $"Browse {browser.Count} animations" : Label(browserIndex);
         if (ImGui.BeginCombo("##browser", current, ImGuiComboFlags.HeightLarge))
         {
             if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
@@ -1109,9 +1106,9 @@ public static unsafe class Showcase
             ImGui.EndCombo();
         }
         ImGui.SameLine();
-        if (ImGui.ArrowButton("##next", ImGuiDir.Right)) BrowserShow(browserSlot == null ? 0 : browserIndex + 1);
+        if (ImGui.ArrowButton("##prev", ImGuiDir.Left)) BrowserShow(browserSlot == null ? browser.Count - 1 : browserIndex - 1);
         ImGui.SameLine();
-        if (ImGui.Button("Replay") && browserSlot != null) BrowserShow(browserIndex);
+        if (ImGui.ArrowButton("##next", ImGuiDir.Right)) BrowserShow(browserSlot == null ? 0 : browserIndex + 1);
         static string Label(int i) => $"[{browser[i].Source}] {browser[i].Entry.Name}##{i}";
     }
 

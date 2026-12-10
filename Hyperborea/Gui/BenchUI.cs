@@ -45,15 +45,15 @@ public static class BenchUI
                     ImGuiEx.Text(EColor.RedBright, "Needs Penumbra");
                     ImGuiEx.Tooltip("The animation maps need Penumbra: the game loads body animations through code only Penumbra can redirect.\nInstall and enable Penumbra to use it.");
                 }
+                // The animation map's grid category and browser, under its entry while it's selected and loaded.
+                if (selected == i && Bench.Active && Bench.Scenes[i].Showcase == ShowcaseKind.Animations)
+                {
+                    ImGui.Indent();
+                    Showcase.DrawAnimationControls();
+                    ImGui.Unindent();
+                }
             }
             var scene = Bench.Scenes[selected];
-
-            ImGuiEx.Text("Spawn:");
-            UI.CoordBlock("X:", ref scene.Spawn.X);
-            ImGui.SameLine();
-            UI.CoordBlock("Y:", ref scene.Spawn.Y);
-            ImGui.SameLine();
-            UI.CoordBlock("Z:", ref scene.Spawn.Z);
 
             var canLoad = Utils.CanUse() && !Bench.Active;
             if (!canLoad) ImGui.BeginDisabled();
@@ -156,7 +156,6 @@ public static class BenchUI
                 ImGuiEx.TextWrapped(Bench.Active ? EColor.GreenBright : ImGuiColors.DalamudGrey, Bench.Status);
             if (Bench.Active && scene.Showcase != ShowcaseKind.None && !Showcase.Status.IsNullOrEmpty())
                 ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, Showcase.Status);
-            if (Bench.Active && Showcase.NeedsPenumbra(scene.Showcase)) Showcase.DrawAnimationControls();
         }
         catch (Exception e)
         {
