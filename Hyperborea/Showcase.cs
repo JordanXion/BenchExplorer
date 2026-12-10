@@ -47,6 +47,7 @@ public static unsafe class Showcase
 
     static readonly List<ushort> spawned = [];
     static readonly Dictionary<ushort, uint> loops = [];
+    static readonly Dictionary<ushort, string> names = [];
     static ShowcaseKind pending;
     static bool loggedState;
     static long pendingSince;
@@ -195,6 +196,7 @@ public static unsafe class Showcase
                 ? Center + offset - (behind ? new Vector3(0, 0, depth / 2) : Vector3.Zero)
                 : new Vector3(Center.X - width / 2 + i % columns * spacing, Center.Y, Center.Z + depth / 2 - i / columns * spacing);
             Setup(chara, e, pos, kind == ShowcaseKind.Animations, special?.Turn ?? 0);
+            names[(ushort)idx] = e.Name;
             if (e.Timeline != 0)
             {
                 loops[(ushort)idx] = e.Timeline;
@@ -307,11 +309,38 @@ public static unsafe class Showcase
     {
         traceUntil = 0;
         BenchLoader.TraceFilter = null;
-        var lines = BenchLoader.Trace.ToArray();
+        var lines = BenchLoader.Trace.ToList();
+        // What Penumbra says the bastion and zephyr characters have loaded (game path <- file), drawn or not.
+        try
+        {
+            if (PenumbraLoaded)
+            {
+                var com = ClientObjectManager.Instance();
+                var picks = loops.Where(x => names.TryGetValue(x.Key, out var n) && (n.Contains("mko") || n.Contains("zephyr") || n.Contains("zph"))).ToList();
+                var indexes = new List<ushort>();
+                foreach (var (idx, _) in picks)
+                {
+                    var go = (GameObjectStruct*)com->GetObjectByIndex(idx);
+                    if (go == null) continue;
+                    indexes.Add(go->ObjectIndex);
+                    lines.Add($"character {names[idx]}: object {go->ObjectIndex}, draw object {(go->DrawObject == null ? "none" : "yes")}, ready to draw {go->IsReadyToDraw()}");
+                }
+                var result = Svc.PluginInterface.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths")
+                    .InvokeFunc([.. indexes]);
+                for (var i = 0; i < indexes.Count && i < result.Length; i++)
+                {
+                    lines.Add($"--- object {indexes[i]} resources ---");
+                    if (result[i] == null) { lines.Add("  (none)"); continue; }
+                    foreach (var (file, gamePaths) in result[i])
+                        lines.Add($"  {string.Join(", ", gamePaths)} <- {file}");
+                }
+            }
+        }
+        catch (Exception e) { lines.Add($"Penumbra resource query failed: {e.Message}"); }
         try
         {
             File.AppendAllText(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "showcase-debug.txt"),
-                $"\n--- 20 s trace: {lines.Length} entries ---\n" + string.Join("\n", lines.Distinct()) + "\n");
+                $"\n--- 20 s trace: {lines.Count} entries ---\n" + string.Join("\n", lines.Distinct()) + "\n");
         }
         catch { }
     }
@@ -323,6 +352,7 @@ public static unsafe class Showcase
         pending = ShowcaseKind.None;
         if (Kind != ShowcaseKind.None) Framework.Instance()->ClientTime.IsEorzeaTimeOverridden = false;
         loops.Clear();
+        names.Clear();
         if (spawned.Count == 0) { Kind = ShowcaseKind.None; return; }
         var com = ClientObjectManager.Instance();
         foreach (var idx in spawned)
