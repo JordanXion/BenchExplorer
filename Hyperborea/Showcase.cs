@@ -397,12 +397,13 @@ public static unsafe class Showcase
                     if (block != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)block, (ulong)size);
                 }
             }
-            // 4. Unused blank rows between ours (retail has them blank too; nothing uses them): overwrite a run of them.
+            // 4. Unused blank rows after ours (retail has e.g. 15180-16999 blank; nothing uses them): overwrite a run of them.
+            //    They have to come after ours: the game reads the distance as unsigned.
             if (keyBlock == 0)
             {
                 var ours = ShowcaseData.Timelines.Select(t => t.Row).ToHashSet();
                 var spare = new List<nint>();
-                for (uint r = ShowcaseData.Timelines.Min(t => t.Row); r < ShowcaseData.Timelines.Max(t => t.Row); r++)
+                for (uint r = ShowcaseData.Timelines.Max(t => t.Row) + 1; r < ShowcaseData.Timelines.Max(t => t.Row) + 3000; r++)
                 {
                     if (ours.Contains(r)) continue;
                     var row = exd->GetRowBySheetAndRowId(sheet, r);
