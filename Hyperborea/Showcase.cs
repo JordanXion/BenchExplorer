@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
+using Dalamud.Memory;
 using System.Runtime.InteropServices;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -291,6 +292,10 @@ public static unsafe class Showcase
     const int KeyOffset = 0;
     static readonly Dictionary<uint, byte[]> timelineOriginals = [];
     static nint keyBlock;
+    /// <summary>Set when the key block came from a game memory space (its size) or from spare rows (their original bytes).</summary>
+    static ulong keySpaceSize;
+    static byte[] spareRows;
+    static nint spareAt;
 
     static string Hex(byte* p, int n) => Convert.ToHexString(new ReadOnlySpan<byte>(p, n));
     static bool timelinesFailed;
@@ -333,15 +338,102 @@ public static unsafe class Showcase
                 if (row == null || row->Data == null) throw new Exception($"ActionTimeline row {t.Row} not found");
                 rows.Add((t.Row, (nint)row->Data));
             }
-            // The keys go in a block above every row, within 16 MB of each (24-bit distances).
+            // The keys need a block within reach of the 24-bit distances: up to 16 MB above every row (or 8 MB below, if the game
+            // reads the distance as signed). Candidates are tried in order and the first one the game reads back is used.
             var keys = ShowcaseData.Timelines.Select(t => Encoding.UTF8.GetBytes(Key(t.Values) + "\0")).ToArray();
-            var size = (nuint)(keys.Sum(k => k.Length) + 0x1000);
-            var start = (rows.Max(r => r.Data) + 0x10000) & ~0xFFFF;
-            var limit = rows.Min(r => r.Data) + 0xFFFFFF - (nint)size;
-            for (nint a = start; keyBlock == 0 && a < limit; a += 0x10000)
+            var need = keys.Sum(k => k.Length);
+            var size = (nuint)(need + 0x1000);
+            var lo = rows.Min(r => r.Data);
+            var hi = rows.Max(r => r.Data);
+            debug.AppendLine($"rows {lo:X}..{hi:X}, keys {need} bytes");
+            var first = rows[0];
+            var firstOriginal = new Span<byte>((byte*)first.Data, TimelineRowSize).ToArray();
+            uint? workingFlags = null;
+            bool Reachable(nint block) => block + need - lo < 0xFFFFFF && hi - block < 0x7FFFFF;
+            bool Try(nint block, string what)
+            {
+                if (block == 0) return false;
+                if (!Reachable(block)) { debug.AppendLine($"{what}: {block:X} out of reach"); return false; }
+                Marshal.Copy(keys[0], 0, block, keys[0].Length);
+                var distance = (uint)(block - (first.Data + KeyOffset)) & 0xFFFFFF;
+                foreach (var flags in new[] { 0u, rowFlags })
+                {
+                    BenchModels.WriteRow((byte*)first.Data, EncodeTimeline(ShowcaseData.Timelines[0].Values, distance | flags, big: false));
+                    var p = exd->GetRowBySheetAndRowId(sheet, first.Row)->GetColumnString(KeyColumn).Value;
+                    var back = p == null ? null : Marshal.PtrToStringUTF8((nint)p);
+                    debug.AppendLine($"{what}: {block:X}, flags {flags:X8}: key reads back as '{back}'");
+                    if (back == Key(ShowcaseData.Timelines[0].Values)) { workingFlags = flags; return true; }
+                }
+                BenchModels.WriteRow((byte*)first.Data, firstOriginal);
+                return false;
+            }
+            // 1. Fresh pages above the rows, 2. below them.
+            for (nint a = (hi + 0x10000) & ~0xFFFF; keyBlock == 0 && a < lo + 0xFFFFFF - (nint)size; a += 0x10000)
                 keyBlock = VirtualAlloc(a, size, 0x3000 /* commit | reserve */, 0x04 /* read/write */);
-            if (keyBlock == 0) throw new Exception("no free memory within 16 MB above the sheet data for the keys");
-            debug.AppendLine($"rows {rows.Min(r => r.Data):X}..{rows.Max(r => r.Data):X}, key block {keyBlock:X}");
+            if (keyBlock != 0 && !Try(keyBlock, "pages above")) { VirtualFree(keyBlock, 0, 0x8000); keyBlock = 0; }
+            if (keyBlock == 0)
+            {
+                nint below = 0;
+                for (nint a = (lo - (nint)size) & ~0xFFFF; below == 0 && a > hi - 0x7FFFFF; a -= 0x10000)
+                    below = VirtualAlloc(a, size, 0x3000, 0x04);
+                if (Try(below, "pages below")) keyBlock = below;
+                else if (below != 0) VirtualFree(below, 0, 0x8000);
+            }
+            // 3. The game's own allocators (likely the same heap as the sheet data).
+            if (keyBlock == 0)
+            {
+                var spaces = new (string, nint)[]
+                {
+                    ("default space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetDefaultSpace()),
+                    ("UI space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetUISpace()),
+                    ("apricot space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetApricotSpace()),
+                    ("animation space", (nint)FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.GetAnimationSpace()),
+                };
+                foreach (var (name, space) in spaces)
+                {
+                    if (space == 0) continue;
+                    var block = (nint)((FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace*)space)->Malloc((ulong)size, 16);
+                    if (Try(block, name)) { keyBlock = block; keySpaceSize = (ulong)size; break; }
+                    if (block != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)block, (ulong)size);
+                }
+            }
+            // 4. Unused blank rows between ours (retail has them blank too; nothing uses them): overwrite a run of them.
+            if (keyBlock == 0)
+            {
+                var ours = ShowcaseData.Timelines.Select(t => t.Row).ToHashSet();
+                var spare = new List<nint>();
+                for (uint r = ShowcaseData.Timelines.Min(t => t.Row); r < ShowcaseData.Timelines.Max(t => t.Row); r++)
+                {
+                    if (ours.Contains(r)) continue;
+                    var row = exd->GetRowBySheetAndRowId(sheet, r);
+                    if (row == null || row->Data == null) continue;
+                    var d = (byte*)row->Data;
+                    var blank = true;
+                    for (var k = 0; k < TimelineRowSize; k++) if (k >= 4 && d[k] != 0) blank = false; // the key field points at an empty string
+                    if (blank) spare.Add((nint)d);
+                }
+                spare.Sort();
+                // longest run of consecutive row objects
+                int bestStart = 0, bestLen = 0;
+                for (int i = 0, j; i < spare.Count; i = j)
+                {
+                    for (j = i + 1; j < spare.Count && spare[j] - spare[j - 1] == spare[i + 1 < spare.Count ? i + 1 : i] - spare[i]; j++) { }
+                    if (j - i > bestLen) { bestLen = j - i; bestStart = i; }
+                }
+                var stride = bestLen > 1 ? spare[bestStart + 1] - spare[bestStart] : 0;
+                var capacity = stride * bestLen - 16;
+                debug.AppendLine($"spare blank rows: {spare.Count}, longest run {bestLen} x {stride} bytes");
+                if (bestLen > 1 && capacity >= need)
+                {
+                    var block = spare[bestStart];
+                    spareRows = new Span<byte>((byte*)block - 16, (int)(stride * bestLen)).ToArray();
+                    spareAt = block - 16;
+                    MemoryHelper.ChangePermission(block, (int)capacity, MemoryProtection.ReadWrite, out _);
+                    if (Try(block, "spare rows")) keyBlock = block;
+                    else { BenchModels.WriteRow((byte*)spareAt, spareRows); spareRows = null; }
+                }
+            }
+            if (keyBlock == 0) throw new Exception("no place for the keys the game reads back (see showcase-debug.txt)");
 
             // Flags: try none (like the empty strings) first, then row 1's.
             var at = 0;
@@ -353,12 +445,12 @@ public static unsafe class Showcase
                 Marshal.Copy(keys[i], 0, keyBlock + at, keys[i].Length);
                 var distance = (uint)(keyBlock + at - (data + KeyOffset));
                 at += keys[i].Length;
-                timelineOriginals[rowId] = new Span<byte>((byte*)data, TimelineRowSize).ToArray();
+                timelineOriginals[rowId] = i == 0 ? firstOriginal : new Span<byte>((byte*)data, TimelineRowSize).ToArray();
                 if (i == 0) debug.AppendLine($"row {rowId} before [-16, +64): {Hex((byte*)data - 16, 80)}");
                 string back = null;
-                foreach (var flags in new[] { 0u, rowFlags })
+                foreach (var flags in new[] { workingFlags ?? 0u })
                 {
-                    var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, distance | flags, big: false);
+                    var bytes = EncodeTimeline(ShowcaseData.Timelines[i].Values, (distance & 0xFFFFFF) | flags, big: false);
                     BenchModels.WriteRow((byte*)data, bytes);
                     var written = exd->GetRowBySheetAndRowId(sheet, rowId);
                     var backPtr = written->GetColumnString(KeyColumn).Value;
@@ -433,7 +525,10 @@ public static unsafe class Showcase
         }
         catch (Exception e) { PluginLog.Error($"[Bench] ActionTimeline restore failed: {e.Message}"); }
         timelineOriginals.Clear();
-        if (keyBlock != 0) { VirtualFree(keyBlock, 0, 0x8000 /* release */); keyBlock = 0; }
+        if (spareRows != null) { BenchModels.WriteRow((byte*)spareAt, spareRows); spareRows = null; }
+        else if (keySpaceSize != 0) { if (keyBlock != 0) FFXIVClientStructs.FFXIV.Client.System.Memory.IMemorySpace.Free((void*)keyBlock, keySpaceSize); keySpaceSize = 0; }
+        else if (keyBlock != 0) VirtualFree(keyBlock, 0, 0x8000 /* release */);
+        keyBlock = 0;
     }
 
     public static void Dispose()
