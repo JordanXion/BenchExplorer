@@ -263,7 +263,9 @@ public static unsafe class Showcase
             StartTrace();
             ShowAllEffects();
         }
-        else modError = PenumbraLoaded ? AddAnimationMod(null, animations: false) : "Penumbra isn't loaded";
+        // The other maps need the benchmark's resident animations too: without its new weapons' idle animations (w3202/w3252),
+        // a bastion isn't drawn at all.
+        else modError = PenumbraLoaded ? AddAnimationMod(null) : "Penumbra isn't loaded";
         Category = 0;
         SpawnGrid(kind == ShowcaseKind.Animations ? Categories[0].Entries : Entries(kind), kind, kind == ShowcaseKind.Animations ? JobActions : null);
         // Stand south of the grid, facing it (north).
@@ -714,10 +716,10 @@ public static unsafe class Showcase
     public static bool PenumbraLoaded => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == "Penumbra" && p.IsLoaded);
 
     /// <param name="extra">Further game path -> disk file redirects (the cutscene scene's).</param>
-    static string AddAnimationMod(Dictionary<string, string> extra, bool animations = true)
+    static string AddAnimationMod(Dictionary<string, string> extra)
     {
         var map = new Dictionary<string, string>();
-        foreach (var path in animations ? ShowcaseAnimationFiles.Paths : [])
+        foreach (var path in ShowcaseAnimationFiles.Paths)
         {
             if (Svc.Data.FileExists(path)) continue;
             var disk = Bench.ServeFile(path);
